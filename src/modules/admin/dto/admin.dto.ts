@@ -15,7 +15,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { AccessVia, AdminRole, ConsentStatus, NinStatus, OrgKind, OrgStatus, ShareCategory } from '@prisma/client';
+import { AccessVia, AdminRole, AdminStatus, ConsentStatus, NinStatus, OrgKind, OrgStatus, ShareCategory } from '@prisma/client';
 import { CursorQueryDto } from '../../../common/pagination/pagination';
 import { NormalizeEmail, Trim } from '../../../common/validation/transforms';
 import { KAREVO_ID_REGEX } from '../../org/dto/org.dto';
@@ -228,4 +228,54 @@ export interface OverviewView {
   consents: { pending: number; active: number };
   recordAccesses: { last7d: number; last30d: number };
   generatedAt: string;
+}
+
+// ---------- admin team ----------
+
+/** Admin passwords guard every patient record, so they are longer than patient passwords. */
+export const ADMIN_PASSWORD_MIN = 12;
+
+export class AcceptAdminInviteDto {
+  @IsString()
+  @Length(20, 200)
+  token: string;
+
+  @IsString()
+  @Length(ADMIN_PASSWORD_MIN, 128, { message: `Use at least ${ADMIN_PASSWORD_MIN} characters` })
+  password: string;
+}
+
+export class ChangeAdminPasswordDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  currentPassword: string;
+
+  @IsString()
+  @Length(ADMIN_PASSWORD_MIN, 128, { message: `Use at least ${ADMIN_PASSWORD_MIN} characters` })
+  newPassword: string;
+}
+
+export class InviteAdminDto {
+  @Trim() @IsString() @Length(2, 100) name: string;
+  @NormalizeEmail() @IsEmail({}, { message: 'Enter a valid email address' }) email: string;
+  @IsEnum(AdminRole) role: AdminRole;
+}
+
+export class ChangeAdminRoleDto {
+  @IsEnum(AdminRole) role: AdminRole;
+}
+
+export interface AdminTeamMemberView extends AdminView {
+  status: AdminStatus;
+  /** Authenticator app confirmed */
+  mfaEnabled: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export interface AdminInviteResult {
+  admin: AdminTeamMemberView;
+  /** Goes into the invite link (/auth/accept-invite?token=…). Shown once; only its SHA-256 is stored. */
+  inviteToken: string;
 }

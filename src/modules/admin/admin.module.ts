@@ -8,6 +8,7 @@ import { AdminAuthService } from './admin-auth.service';
 import { AdminOrgsService } from './admin-orgs.service';
 import { AdminOversightService } from './admin-oversight.service';
 import { AdminSessionService } from './admin-session.service';
+import { AdminTeamService } from './admin-team.service';
 import { AdminUsersService } from './admin-users.service';
 
 /** The super admin dashboard's API under /api/v1/admin (karevo-admin). */
@@ -21,6 +22,7 @@ import { AdminUsersService } from './admin-users.service';
     AdminOrgsService,
     AdminUsersService,
     AdminOversightService,
+    AdminTeamService,
     { provide: APP_GUARD, useClass: AdminAuthGuard },
   ],
 })

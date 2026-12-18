@@ -61,6 +61,8 @@ enum AdminRole {
 enum AdminStatus {
   active
   disabled
+  /// Added from the Team page; becomes active when the invite link is used.
+  invited
 }
 
 /// How an organisation or admin came to read a record.
@@ -351,9 +353,21 @@ model AdminUser {
   lastLoginAt       DateTime?
   createdAt         DateTime    @default(now())
 
+  invites      AdminInvite[]
   sessions     AdminSession[]
   actions      AdminActionLog[]
   recordAccess RecordAccessEvent[]
+}
+
+model AdminInvite {
+  id        String    @id @default(uuid()) @db.Uuid
+  adminId   String    @db.Uuid
+  admin     AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  /// SHA-256 of the invite token; the token itself goes only into the invite link.
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
 }
 
 model AdminSession {

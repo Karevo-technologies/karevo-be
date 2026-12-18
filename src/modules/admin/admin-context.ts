@@ -35,6 +35,8 @@ export const ADMIN_SESSION = {
   /** Admin spec §6: shorter idle timeout than the patient and organisation apps. */
   idleMs: 15 * MINUTE,
   challengeTtlSeconds: 300,
+  /** Team invite links (same lifetime as organisation staff invites). */
+  inviteTtlMs: 7 * 24 * 60 * MINUTE,
 };
 
 /**
