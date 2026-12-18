@@ -19,6 +19,8 @@ enum NinStatus {
   pending
   verified
   failed
+  /// Signed up without a NIN (NIN is optional until KYC ships).
+  not_provided
 }
 
 enum OrgKind {
@@ -131,10 +133,10 @@ model User {
   /// Stored lower-cased; uniqueness is case-insensitive by construction.
   email              String    @unique
   passwordHash       String
-  ninEnc             String
+  ninEnc             String?
   /// HMAC of the NIN, for uniqueness checks and login comparison without decrypting.
-  ninHash            String    @unique
-  ninLast4           String
+  ninHash            String?   @unique
+  ninLast4           String?
   ninStatus          NinStatus @default(pending)
   ninCheckedAt       DateTime?
   pinHash            String?

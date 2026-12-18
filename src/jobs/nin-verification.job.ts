@@ -26,11 +26,12 @@ export class NinVerificationJob {
     this.running = true;
     try {
       const users = await this.prisma.user.findMany({
-        where: { ninStatus: 'pending', deactivatedAt: null },
+        where: { ninStatus: 'pending', deactivatedAt: null, ninEnc: { not: null } },
         orderBy: { ninCheckedAt: { sort: 'asc', nulls: 'first' } },
         take: BATCH,
       });
       for (const user of users) {
+        if (!user.ninEnc) continue;
         const result = await this.provider.verify(this.crypto.decrypt(user.ninEnc), user.name);
         await this.prisma.$transaction(async (tx) => {
           await tx.user.update({

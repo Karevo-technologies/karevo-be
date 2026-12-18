@@ -12,7 +12,8 @@ import { PasswordPolicyService } from './password-policy';
 import { SessionService } from './session.service';
 
 const client = { ip: '127.0.0.1', userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0' };
-const valid = { email: 'ada@example.com', password: 'correct-horse', nin: '12345678901' };
+const valid = { email: 'ada@example.com', password: 'correct-horse' };
+const NIN = '12345678901';
 
 jest.setTimeout(30000);
 
@@ -29,7 +30,7 @@ async function setup(userOverrides: Record<string, unknown> = {}) {
     name: 'Ada',
     email: valid.email,
     passwordHash: await crypto.hashSecret(valid.password),
-    ninHash: crypto.blindIndex(valid.nin),
+    ninHash: crypto.blindIndex(NIN),
     ninLast4: '8901',
     ninStatus: 'verified',
     twoFactorEnabled: false,
@@ -38,7 +39,12 @@ async function setup(userOverrides: Record<string, unknown> = {}) {
     ...userOverrides,
   };
   const prisma: any = {
-    user: { findUnique: jest.fn(async ({ where }) => (where.email === user.email ? user : null)), update: jest.fn() },
+    user: {
+      findUnique: jest.fn(async ({ where }) => (where.email === user.email ? user : null)),
+      findFirst: jest.fn(async () => null),
+      create: jest.fn(async ({ data }) => ({ ...user, ...data, id: user.id, createdAt: user.createdAt })),
+      update: jest.fn(),
+    },
     passwordResetToken: { create: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn(async () => ({ count: 1 })) },
     session: { updateMany: jest.fn() },
     $transaction: jest.fn(async (arg) => (Array.isArray(arg) ? Promise.all(arg) : arg(prisma))),
@@ -81,12 +87,26 @@ describe('AuthService.login', () => {
     expect(sessions.create).toHaveBeenCalledTimes(1);
   });
 
-  it('returns the same error for a wrong email, password or NIN', async () => {
+  it('signs in with email and password alone, including accounts without a NIN', async () => {
+    const { service } = await setup({ ninHash: null, ninLast4: null, ninStatus: 'not_provided' });
+    const result = await service.login(valid, client);
+    expect(result.kind).toBe('session');
+    if (result.kind !== 'session') return;
+    expect(result.body.user.nin).toBeNull();
+    expect(result.body.user.ninStatus).toBe('not_provided');
+  });
+
+  it('ignores a NIN sent by older app versions', async () => {
+    const { service } = await setup();
+    const result = await service.login({ ...valid, nin: '10987654321' }, client);
+    expect(result.kind).toBe('session');
+  });
+
+  it('returns the same error for a wrong email or password', async () => {
     const { service, sessions } = await setup();
     const messages = await Promise.all([
       expectInvalidCredentials(service.login({ ...valid, email: 'nobody@example.com' }, client)),
       expectInvalidCredentials(service.login({ ...valid, password: 'wrong-password' }, client)),
-      expectInvalidCredentials(service.login({ ...valid, nin: '10987654321' }, client)),
     ]);
     expect(new Set(messages.map((m) => m.message)).size).toBe(1);
     expect(sessions.create).not.toHaveBeenCalled();
@@ -108,6 +128,32 @@ describe('AuthService.login', () => {
     const result = await service.login(valid, client);
     expect(result.kind).toBe('challenge');
     expect(sessions.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('AuthService.register', () => {
+  const form = { name: 'Bola', email: 'bola@example.com', password: 'a-long-password' };
+
+  it('creates an account without a NIN', async () => {
+    const { service, prisma } = await setup();
+    const { body } = await service.register(form, client);
+    const data = prisma.user.create.mock.calls[0][0].data;
+    expect(data.ninStatus).toBe('not_provided');
+    expect(data.ninEnc).toBeNull();
+    expect(data.ninHash).toBeNull();
+    expect(data.linkedIds).toBeUndefined();
+    expect(body.user.nin).toBeNull();
+    expect(prisma.user.findFirst.mock.calls[0][0].where).toEqual({ OR: [{ email: form.email }] });
+  });
+
+  it('still stores a NIN when one is given', async () => {
+    const { service, prisma } = await setup();
+    const { body } = await service.register({ ...form, nin: NIN }, client);
+    const data = prisma.user.create.mock.calls[0][0].data;
+    expect(data.ninStatus).toBe('pending');
+    expect(data.ninLast4).toBe('8901');
+    expect(data.linkedIds.create.type).toBe('nin');
+    expect(body.user.nin).toBe('*******8901');
   });
 });
 

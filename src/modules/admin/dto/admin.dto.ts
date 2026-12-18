@@ -145,7 +145,7 @@ export interface AdminUserView {
   karevoId: string;
   name: string;
   emailMasked: string;
-  ninMasked: string;
+  ninMasked: string | null;
   ninStatus: NinStatus;
   twoFactorEnabled: boolean;
   createdAt: string;
@@ -223,7 +223,8 @@ export interface AdminActionView {
 export interface OverviewView {
   orgs: Record<OrgStatus, number>;
   activeOrgMembers: number;
-  patients: { total: number; ninVerified: number };
+  /** ninPending: NIN given and waiting for an admin; patients without a NIN aren't counted */
+  patients: { total: number; ninVerified: number; ninPending: number };
   records: number;
   consents: { pending: number; active: number };
   recordAccesses: { last7d: number; last30d: number };

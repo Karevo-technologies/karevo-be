@@ -73,6 +73,7 @@ export class AdminUsersService {
     await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.findUnique({ where: { id: userId } });
       if (!user) throw AppException.notFound('Patient');
+      if (!user.ninEnc) throw AppException.conflict("This patient hasn't added a NIN yet.");
       if (user.ninStatus === dto.decision) throw AppException.conflict(`This NIN is already ${dto.decision}.`);
 
       await tx.user.update({ where: { id: userId }, data: { ninStatus: dto.decision, ninCheckedAt: new Date() } });
@@ -100,7 +101,7 @@ export class AdminUsersService {
       karevoId: user.karevoId,
       name: user.name,
       emailMasked: maskEmail(user.email),
-      ninMasked: CryptoService.maskNin(user.ninLast4),
+      ninMasked: user.ninLast4 ? CryptoService.maskNin(user.ninLast4) : null,
       ninStatus: user.ninStatus,
       twoFactorEnabled: user.twoFactorEnabled,
       createdAt: user.createdAt.toISOString(),

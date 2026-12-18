@@ -46,19 +46,22 @@ export class AuthService {
       throw AppException.validation({ password: 'This password is too common. Choose another.' });
     }
 
-    const ninHash = this.crypto.blindIndex(dto.nin);
+    const nin = dto.nin;
+    const ninHash = nin ? this.crypto.blindIndex(nin) : null;
     const existing = await this.prisma.user.findFirst({
-      where: { OR: [{ email: dto.email }, { ninHash }] },
+      where: { OR: [{ email: dto.email }, ...(ninHash ? [{ ninHash }] : [])] },
       select: { id: true },
     });
-    if (existing) throw AppException.conflict('An account with this email or NIN already exists.');
+    if (existing) {
+      throw AppException.conflict(nin ? 'An account with this email or NIN already exists.' : 'An account with this email already exists.');
+    }
 
     const [passwordHash, karevoId] = await Promise.all([
       this.crypto.hashSecret(dto.password),
       this.uniqueKarevoId(),
     ]);
-    const ninEnc = this.crypto.encrypt(dto.nin);
-    const ninLast4 = dto.nin.slice(-4);
+    const ninEnc = nin ? this.crypto.encrypt(nin) : null;
+    const ninLast4 = nin ? nin.slice(-4) : null;
 
     const { user, session, refreshToken } = await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
@@ -70,8 +73,9 @@ export class AuthService {
           ninEnc,
           ninHash,
           ninLast4,
+          ninStatus: nin ? 'pending' : 'not_provided',
           preferences: { create: {} },
-          linkedIds: { create: { type: 'nin', numberEnc: ninEnc, numberLast4: ninLast4 } },
+          ...(ninEnc && ninLast4 && { linkedIds: { create: { type: 'nin', numberEnc: ninEnc, numberLast4: ninLast4 } } }),
         },
       });
       const { session, refreshToken } = await this.sessions.create(user.id, client, tx);
@@ -80,6 +84,7 @@ export class AuthService {
     });
 
     // NIN verification runs out of band (jobs/nin-verification.job.ts); user.ninStatus stays `pending` until then.
+    // Without a NIN it is `not_provided` until KYC is added.
     const tokens = await this.sessions.issueAccessToken(user.id, session.id);
     return { body: { ...tokens, user: toUserView(user) }, refreshToken };
   }
@@ -93,8 +98,7 @@ export class AuthService {
     }
 
     const passwordOk = await this.crypto.verifySecret(user.passwordHash, dto.password);
-    const ninOk = this.crypto.safeEqual(user.ninHash, this.crypto.blindIndex(dto.nin));
-    if (!passwordOk || !ninOk || user.deactivatedAt) {
+    if (!passwordOk || user.deactivatedAt) {
       await this.activity.record(user.id, 'auth', 'Failed sign-in attempt', {
         device: describeDevice(client.userAgent).deviceName,
       });
