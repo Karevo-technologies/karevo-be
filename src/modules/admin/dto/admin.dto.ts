@@ -153,6 +153,11 @@ export interface AdminUserView {
   counts: { records: number; pendingConsents: number; activeConsents: number };
 }
 
+export class ListUsersQueryDto extends CursorQueryDto {
+  /** e.g. `pending`: sign-ups waiting for manual NIN verification */
+  @IsOptional() @IsEnum(NinStatus) ninStatus?: NinStatus;
+}
+
 // ---------- oversight ----------
 
 export class ListAdminConsentsQueryDto extends CursorQueryDto {
