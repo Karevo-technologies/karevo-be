@@ -1,4 +1,4 @@
-import { IsEmail, IsJWT, IsString, Length, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsJWT, IsOptional, IsString, Length, Matches, MaxLength, MinLength } from 'class-validator';
 import { UserView } from '../../../common/presenters/user.presenter';
 import {
   NIN_MESSAGE,
@@ -19,9 +19,10 @@ export class RegisterDto {
   @MaxLength(254)
   email: string;
 
-  /** 11-digit National Identification Number */
+  /** 11-digit National Identification Number. Optional until KYC ships. */
+  @IsOptional()
   @Matches(NIN_REGEX, { message: NIN_MESSAGE })
-  nin: string;
+  nin?: string;
 
   @IsString()
   @MinLength(PASSWORD_MIN, { message: PASSWORD_MESSAGE })
@@ -39,8 +40,11 @@ export class LoginDto {
   @MaxLength(128)
   password: string;
 
-  @Matches(NIN_REGEX, { message: NIN_MESSAGE })
-  nin: string;
+  /** Ignored: sign-in is email and password. Accepted so older app versions keep working. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  nin?: string;
 }
 
 export class TwoFactorVerifyDto {

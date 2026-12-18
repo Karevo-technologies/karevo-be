@@ -117,11 +117,12 @@ export class AdminOversightService {
     if (this.overviewCache && Date.now() - this.overviewCache.at < OVERVIEW_TTL_MS) return this.overviewCache.value;
 
     const now = Date.now();
-    const [orgGroups, activeOrgMembers, patients, ninVerified, records, pending, active, last7d, last30d] = await Promise.all([
+    const [orgGroups, activeOrgMembers, patients, ninVerified, ninPending, records, pending, active, last7d, last30d] = await Promise.all([
       this.prisma.organisation.groupBy({ by: ['status'], _count: { _all: true } }),
       this.prisma.orgMember.count({ where: { status: 'active' } }),
       this.prisma.user.count({ where: { deactivatedAt: null } }),
       this.prisma.user.count({ where: { deactivatedAt: null, ninStatus: 'verified' } }),
+      this.prisma.user.count({ where: { deactivatedAt: null, ninStatus: 'pending' } }),
       this.prisma.healthRecord.count(),
       this.prisma.consentRequest.count({ where: { status: 'pending' } }),
       this.prisma.consentRequest.count({ where: { status: 'active', expiresAt: { gt: new Date(now) } } }),
@@ -135,7 +136,7 @@ export class AdminOversightService {
     const value: OverviewView = {
       orgs,
       activeOrgMembers,
-      patients: { total: patients, ninVerified },
+      patients: { total: patients, ninVerified, ninPending },
       records,
       consents: { pending, active },
       recordAccesses: { last7d, last30d },

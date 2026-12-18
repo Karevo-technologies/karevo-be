@@ -87,6 +87,6 @@ export interface IdCardResponse {
   karevoId: string;
   name: string;
   /** Unmasked: the only endpoint that returns the full NIN */
-  nin: string;
+  nin: string | null;
   ninStatus: string;
 }

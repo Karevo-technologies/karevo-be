@@ -7,7 +7,8 @@ export interface UserView {
   karevoId: string;
   name: string;
   email: string;
-  nin: string;
+  /** Masked; null when the user signed up without a NIN */
+  nin: string | null;
   ninStatus: NinStatus;
   twoFactorEnabled: boolean;
   createdAt: string;
@@ -19,7 +20,7 @@ export function toUserView(u: User): UserView {
     karevoId: u.karevoId,
     name: u.name,
     email: u.email,
-    nin: CryptoService.maskNin(u.ninLast4),
+    nin: u.ninLast4 ? CryptoService.maskNin(u.ninLast4) : null,
     ninStatus: u.ninStatus,
     twoFactorEnabled: u.twoFactorEnabled,
     createdAt: u.createdAt.toISOString(),

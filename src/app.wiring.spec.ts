@@ -132,14 +132,14 @@ describe('App wiring', () => {
     expect(res.body).toEqual({ data: [], nextCursor: null });
   });
 
-  it('blocks NIN-gated actions until the NIN is verified', async () => {
+  it('lets unverified users through NIN-gated routes while REQUIRE_VERIFIED_NIN is off', async () => {
     ninStatus = 'pending';
+    // An invalid body reaches validation (400), so the NIN gate did not block it (403).
     const res = await http()
       .post(`/api/v1/consents/${SESSION_ID}/approve`)
       .set('Authorization', `Bearer ${token}`)
-      .send({ days: 30 });
-    expect(res.status).toBe(403);
-    expect(res.body.error.code).toBe('NIN_NOT_VERIFIED');
+      .send({ days: 14 });
+    expect(res.status).toBe(400);
   });
 
   it('validates consent days against 7, 30 and 90', async () => {

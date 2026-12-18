@@ -34,6 +34,8 @@ export const envSchema = z.object({
   NIN_PROVIDER: z.enum(['stub', 'manual']).default('stub'),
   /** Query the Have I Been Pwned range API for new passwords (D-11). */
   BREACHED_PASSWORD_CHECK: boolish.default('true'),
+  /** Block consents, sharing and visit QR until the NIN is verified. Off until KYC ships (NIN is optional at sign-up). */
+  REQUIRE_VERIFIED_NIN: boolish.default('false'),
 });
 
 export type Env = z.infer<typeof envSchema>;

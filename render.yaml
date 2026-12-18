@@ -22,6 +22,9 @@ services:
         value: "true"
       - key: NIN_PROVIDER
         value: manual
+      # Turn on when KYC ships: blocks consents, sharing and visit QR until the NIN is verified.
+      - key: REQUIRE_VERIFIED_NIN
+        value: "false"
       - key: DATABASE_URL
         sync: false
       - key: CORS_ORIGINS

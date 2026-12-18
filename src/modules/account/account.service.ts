@@ -287,7 +287,7 @@ export class AccountService {
     return {
       karevoId: user.karevoId,
       name: user.name,
-      nin: this.crypto.decrypt(user.ninEnc),
+      nin: user.ninEnc ? this.crypto.decrypt(user.ninEnc) : null,
       ninStatus: user.ninStatus,
     };
   }
