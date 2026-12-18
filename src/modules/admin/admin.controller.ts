@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -22,20 +22,27 @@ import { ADMIN_SESSION, AdminRoles, ALL_ADMIN_ROLES, CurrentAdmin, RequestAdmin 
 import { AdminAuthService } from './admin-auth.service';
 import { AdminOrgsService } from './admin-orgs.service';
 import { AdminOversightService } from './admin-oversight.service';
+import { AdminTeamService } from './admin-team.service';
 import { AdminUsersService } from './admin-users.service';
 import {
+  AcceptAdminInviteDto,
   AdminActionsQueryDto,
   AdminActionView,
   AdminAuthResponse,
   AdminChallengeResponse,
   AdminConsentView,
+  AdminInviteResult,
   AdminLoginDto,
   AdminOrgDetailView,
   AdminOrgView,
+  AdminTeamMemberView,
   AdminTwoFactorDto,
   AdminUserView,
   AdminView,
+  ChangeAdminPasswordDto,
+  ChangeAdminRoleDto,
   CreateOrgDto,
+  InviteAdminDto,
   InviteOrgAdminDto,
   ListAdminConsentsQueryDto,
   ListOrgsQueryDto,
@@ -57,6 +64,7 @@ export class AdminAuthController {
 
   constructor(
     private readonly auth: AdminAuthService,
+    private readonly team: AdminTeamService,
     config: ConfigService<Env, true>,
   ) {
     this.cookieSecure = config.get('COOKIE_SECURE', { infer: true });
@@ -68,6 +76,14 @@ export class AdminAuthController {
   @Throttle(LIMITS.login)
   login(@Body() dto: AdminLoginDto): Promise<AdminChallengeResponse> {
     return this.auth.login(dto);
+  }
+
+  /** Sets the password from a Team invite link. The admin then signs in and sets up MFA. */
+  @Post('invite/accept')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(LIMITS.register)
+  acceptInvite(@Body() dto: AcceptAdminInviteDto): Promise<{ email: string }> {
+    return this.team.acceptInvite(dto);
   }
 
   @Post('2fa/verify')
@@ -124,12 +140,69 @@ export class AdminController {
     private readonly orgs: AdminOrgsService,
     private readonly users: AdminUsersService,
     private readonly oversight: AdminOversightService,
+    private readonly team: AdminTeamService,
   ) {}
 
   @Get('me')
   @AdminRoles(...ALL_ADMIN_ROLES)
   me(@CurrentAdmin() admin: RequestAdmin): Promise<AdminView> {
     return this.auth.me(admin.id);
+  }
+
+  @Put('me/password')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @AdminRoles(...ALL_ADMIN_ROLES)
+  @Throttle(LIMITS.accountSecurity)
+  changePassword(@CurrentAdmin() admin: RequestAdmin, @Body() dto: ChangeAdminPasswordDto): Promise<void> {
+    return this.team.changePassword(admin, dto);
+  }
+
+  // ---------- Karevo admin team (super admins only) ----------
+
+  @Get('admins')
+  @AdminRoles('super_admin')
+  listAdmins(): Promise<AdminTeamMemberView[]> {
+    return this.team.list();
+  }
+
+  @Post('admins')
+  @AdminRoles('super_admin')
+  inviteAdmin(@CurrentAdmin() admin: RequestAdmin, @Body() dto: InviteAdminDto): Promise<AdminInviteResult> {
+    return this.team.invite(admin, dto);
+  }
+
+  @Post('admins/:id/invite')
+  @HttpCode(HttpStatus.OK)
+  @AdminRoles('super_admin')
+  resendAdminInvite(@CurrentAdmin() admin: RequestAdmin, @Param('id', ParseUUIDPipe) id: string): Promise<{ inviteToken: string }> {
+    return this.team.resendInvite(admin, id);
+  }
+
+  @Put('admins/:id/role')
+  @AdminRoles('super_admin')
+  changeAdminRole(@CurrentAdmin() admin: RequestAdmin, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ChangeAdminRoleDto): Promise<AdminTeamMemberView> {
+    return this.team.changeRole(admin, id, dto.role);
+  }
+
+  @Post('admins/:id/disable')
+  @HttpCode(HttpStatus.OK)
+  @AdminRoles('super_admin')
+  disableAdmin(@CurrentAdmin() admin: RequestAdmin, @Param('id', ParseUUIDPipe) id: string): Promise<AdminTeamMemberView> {
+    return this.team.disable(admin, id);
+  }
+
+  @Post('admins/:id/enable')
+  @HttpCode(HttpStatus.OK)
+  @AdminRoles('super_admin')
+  enableAdmin(@CurrentAdmin() admin: RequestAdmin, @Param('id', ParseUUIDPipe) id: string): Promise<AdminTeamMemberView> {
+    return this.team.enable(admin, id);
+  }
+
+  @Post('admins/:id/reset-mfa')
+  @HttpCode(HttpStatus.OK)
+  @AdminRoles('super_admin')
+  resetAdminMfa(@CurrentAdmin() admin: RequestAdmin, @Param('id', ParseUUIDPipe) id: string): Promise<AdminTeamMemberView> {
+    return this.team.resetMfa(admin, id);
   }
 
   @Get('overview')
