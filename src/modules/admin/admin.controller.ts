@@ -39,6 +39,7 @@ import {
   InviteOrgAdminDto,
   ListAdminConsentsQueryDto,
   ListOrgsQueryDto,
+  ListUsersQueryDto,
   NinDecisionDto,
   OverviewView,
   ReasonDto,
@@ -192,6 +193,12 @@ export class AdminController {
   }
 
   // ---------- patients (§4.3) ----------
+
+  @Get('users')
+  @AdminRoles('super_admin', 'ops_support')
+  listUsers(@CurrentAdmin() admin: RequestAdmin, @Query() query: ListUsersQueryDto): Promise<Page<AdminUserView>> {
+    return this.users.list(admin, query);
+  }
 
   @Get('users/:karevoId')
   @AdminRoles('super_admin', 'ops_support')

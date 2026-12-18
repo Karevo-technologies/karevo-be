@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { User } from '@prisma/client';
+import { Page, pageArgs, toPage } from '../../common/pagination/pagination';
 import { ActivityService } from '../../activity/activity.service';
 import { AppException } from '../../common/errors/app.exception';
 import { CryptoService } from '../../crypto/crypto.service';
@@ -6,7 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { KAREVO_ID_REGEX } from '../org/dto/org.dto';
 import { RequestAdmin } from './admin-context';
 import { AdminAuditService } from './admin-audit.service';
-import { AdminUserView, NinDecisionDto } from './dto/admin.dto';
+import { AdminUserView, ListUsersQueryDto, NinDecisionDto } from './dto/admin.dto';
 
 function maskEmail(email: string): string {
   const [local, domain] = email.split('@');
@@ -37,6 +39,33 @@ export class AdminUsersService {
   }
 
   /**
+   * Newest patients first, optionally by NIN status: the queue that manual NIN
+   * verification works through. The list itself is audit-logged.
+   */
+  async list(admin: RequestAdmin, query: ListUsersQueryDto): Promise<Page<AdminUserView>> {
+    const now = new Date();
+    const rows = await this.prisma.user.findMany({
+      where: query.ninStatus ? { ninStatus: query.ninStatus } : {},
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...pageArgs(query),
+      include: {
+        _count: {
+          select: {
+            records: true,
+            consents: { where: { status: 'pending' } },
+          },
+        },
+        consents: { where: { status: 'active', expiresAt: { gt: now } }, select: { id: true } },
+      },
+    });
+    await this.audit.log(admin.id, { action: 'user.list', targetType: 'user', targetId: query.ninStatus ?? 'all', reasonCode: 'support_request' });
+    return toPage(rows, query.limit, (u) => ({
+      ...this.baseView(u),
+      counts: { records: u._count.records, pendingConsents: u._count.consents, activeConsents: u.consents.length },
+    }));
+  }
+
+  /**
    * Manual NIN verification (plan step 2), the production replacement for the
    * stub provider while no NIN vendor is contracted.
    */
@@ -62,6 +91,10 @@ export class AdminUsersService {
       this.prisma.consentRequest.count({ where: { userId, status: 'pending' } }),
       this.prisma.consentRequest.count({ where: { userId, status: 'active', expiresAt: { gt: now } } }),
     ]);
+    return { ...this.baseView(user), counts: { records, pendingConsents, activeConsents } };
+  }
+
+  private baseView(user: User): Omit<AdminUserView, 'counts'> {
     return {
       id: user.id,
       karevoId: user.karevoId,
@@ -72,7 +105,6 @@ export class AdminUsersService {
       twoFactorEnabled: user.twoFactorEnabled,
       createdAt: user.createdAt.toISOString(),
       deactivatedAt: user.deactivatedAt ? user.deactivatedAt.toISOString() : null,
-      counts: { records, pendingConsents, activeConsents },
     };
   }
 }
