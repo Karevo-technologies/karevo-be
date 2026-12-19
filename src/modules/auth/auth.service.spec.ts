@@ -8,6 +8,8 @@ import { CryptoService } from '../../crypto/crypto.service';
 import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuthService } from './auth.service';
+import { EmailCodeService } from './email-codes';
+import { displayName, GoogleIdentityService } from './google-identity';
 import { PasswordPolicyService } from './password-policy';
 import { SessionService } from './session.service';
 
@@ -34,19 +36,34 @@ async function setup(userOverrides: Record<string, unknown> = {}) {
     ninLast4: '8901',
     ninStatus: 'verified',
     twoFactorEnabled: false,
+    googleSub: null as string | null,
+    emailVerifiedAt: new Date('2026-01-01T00:00:00Z') as Date | null,
+    hasPassword: true,
     deactivatedAt: null,
     createdAt: new Date('2026-01-01T00:00:00Z'),
     ...userOverrides,
   };
   const prisma: any = {
     user: {
-      findUnique: jest.fn(async ({ where }) => (where.email === user.email ? user : null)),
+      findUnique: jest.fn(async ({ where }) =>
+        where.email === user.email ||
+        (where.googleSub && where.googleSub === user.googleSub) ||
+        (where.id && where.id === user.id)
+          ? user
+          : null,
+      ),
       findFirst: jest.fn(async () => null),
       create: jest.fn(async ({ data }) => ({ ...user, ...data, id: user.id, createdAt: user.createdAt })),
-      update: jest.fn(),
+      update: jest.fn(async ({ data }) => ({ ...user, ...data })),
     },
-    passwordResetToken: { create: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn(async () => ({ count: 1 })) },
+    passwordResetToken: {
+      create: jest.fn(),
+      findUnique: jest.fn(),
+      findMany: jest.fn(async () => []),
+      updateMany: jest.fn(async () => ({ count: 1 })),
+    },
     session: { updateMany: jest.fn() },
+    $queryRaw: jest.fn(async () => []),
     $transaction: jest.fn(async (arg) => (Array.isArray(arg) ? Promise.all(arg) : arg(prisma))),
   };
   const session = { id: '6f7c1d1e-0000-4000-8000-0000000000aa', deviceName: 'Chrome on Windows', location: null };
@@ -56,14 +73,48 @@ async function setup(userOverrides: Record<string, unknown> = {}) {
   } as unknown as SessionService;
   const activity = { record: jest.fn() } as unknown as ActivityService;
   const jwt = new JwtService({ secret: 'test-secret-that-is-at-least-32-characters-long' });
-  const mail = { sendPasswordResetLink: jest.fn() } as unknown as MailService;
+  // Background sends are collected so a test can wait for them with flush().
+  const background: Promise<unknown>[] = [];
+  const mail = {
+    sendSignupCode: jest.fn(async () => undefined),
+    sendSigninCode: jest.fn(async () => undefined),
+    sendAccountExists: jest.fn(async () => undefined),
+    sendPasswordReset: jest.fn(async () => undefined),
+    sendPasswordChanged: jest.fn(async () => undefined),
+    sendInBackground: jest.fn((_what: string, send: () => Promise<unknown>) => {
+      background.push(Promise.resolve().then(send));
+    }),
+  };
   const passwordPolicy = { isBreached: jest.fn(async () => false) } as unknown as PasswordPolicyService;
+  const google = { identityFromCode: jest.fn() };
+  const emailCodes = {
+    issue: jest.fn(async (): Promise<string | null> => '123456'),
+    confirmSignup: jest.fn(async () => 'signup-token-from-the-right-code'),
+    confirmSignin: jest.fn(async () => undefined),
+    assertSignupToken: jest.fn(async () => undefined),
+    spendSignupToken: jest.fn(async () => undefined),
+  };
   return {
-    service: new AuthService(prisma as PrismaService, crypto, sessions, activity, jwt, mail, passwordPolicy),
+    service: new AuthService(
+      prisma as PrismaService,
+      crypto,
+      sessions,
+      activity,
+      jwt,
+      mail as unknown as MailService,
+      passwordPolicy,
+      google as unknown as GoogleIdentityService,
+      emailCodes as unknown as EmailCodeService,
+    ),
     prisma,
     sessions,
     activity,
     mail,
+    google,
+    emailCodes,
+    jwt,
+    user,
+    flush: () => Promise.all(background),
   };
 }
 
@@ -129,10 +180,119 @@ describe('AuthService.login', () => {
     expect(result.kind).toBe('challenge');
     expect(sessions.create).not.toHaveBeenCalled();
   });
+
+  it('emails a code instead of signing in an account that never confirmed its email', async () => {
+    const { service, sessions, emailCodes, mail, user } = await setup({ emailVerifiedAt: null });
+
+    const result = await service.login(valid, client);
+
+    expect(result.kind).toBe('challenge');
+    expect(result.body).toMatchObject({ emailVerificationRequired: true, challengeToken: expect.any(String) });
+    expect(emailCodes.issue).toHaveBeenCalledWith('signin', valid.email, { userId: user.id, keepRecent: true });
+    expect(mail.sendSigninCode).toHaveBeenCalledWith(valid.email, 'Ada', '123456', 10);
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('keeps the code already sent when signing in again within a minute', async () => {
+    const { service, emailCodes, mail } = await setup({ emailVerifiedAt: null });
+    emailCodes.issue.mockResolvedValueOnce(null);
+
+    const result = await service.login(valid, client);
+
+    expect(result.body).toMatchObject({ emailVerificationRequired: true });
+    expect(mail.sendSigninCode).not.toHaveBeenCalled();
+  });
+
+  it('asks for no code with a wrong password, and records the failed attempt', async () => {
+    const { service, emailCodes } = await setup({ emailVerifiedAt: null });
+    await expectInvalidCredentials(service.login({ ...valid, password: 'wrong-password' }, client));
+    expect(emailCodes.issue).not.toHaveBeenCalled();
+  });
+});
+
+describe('AuthService.confirmEmail', () => {
+  async function challenge() {
+    const ctx = await setup({ emailVerifiedAt: null });
+    const result = await ctx.service.login(valid, client);
+    return { ...ctx, challengeToken: (result.body as { challengeToken: string }).challengeToken };
+  }
+
+  it('confirms the address with the right code, then signs in', async () => {
+    const { service, challengeToken, emailCodes, prisma, sessions } = await challenge();
+
+    const result = await service.confirmEmail({ challengeToken, code: '123456' }, client);
+
+    expect(emailCodes.confirmSignin).toHaveBeenCalledWith(valid.email, '123456');
+    expect(prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { emailVerifiedAt: expect.any(Date) } }),
+    );
+    expect(result.kind).toBe('session');
+    expect(sessions.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops at a wrong code, without confirming or signing in', async () => {
+    const { service, challengeToken, emailCodes, prisma, sessions } = await challenge();
+    emailCodes.confirmSignin.mockRejectedValueOnce(AppException.validation({ code: "That code isn't right." }));
+
+    await expect(service.confirmEmail({ challengeToken, code: '000000' }, client)).rejects.toThrow(AppException);
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses other kinds of token, such as a 2FA challenge', async () => {
+    const { service, jwt, user } = await setup({ emailVerifiedAt: null });
+    const twoFactorToken = await jwt.signAsync({ sub: user.id, typ: '2fa' });
+
+    const err = await service.confirmEmail({ challengeToken: twoFactorToken, code: '123456' }, client).catch((e) => e);
+
+    expect((err as AppException).getStatus()).toBe(401);
+  });
+
+  it('still asks for 2FA afterwards when it is on', async () => {
+    const ctx = await setup({ emailVerifiedAt: null, twoFactorEnabled: true });
+    const login = await ctx.service.login(valid, client);
+    const challengeToken = (login.body as { challengeToken: string }).challengeToken;
+
+    const result = await ctx.service.confirmEmail({ challengeToken, code: '123456' }, client);
+
+    expect(result.body).toMatchObject({ twoFactorRequired: true });
+    expect(ctx.sessions.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('AuthService sign-up codes', () => {
+  it('emails a code to an address without an account', async () => {
+    const { service, emailCodes, mail } = await setup();
+
+    await expect(service.startSignup({ email: 'new@example.com' })).resolves.toBeUndefined();
+
+    expect(emailCodes.issue).toHaveBeenCalledWith('signup', 'new@example.com', { decoy: false });
+    expect(mail.sendSignupCode).toHaveBeenCalledWith('new@example.com', '123456', 10);
+    expect(mail.sendAccountExists).not.toHaveBeenCalled();
+  });
+
+  it('tells the owner instead when the address has an account, with the same response', async () => {
+    const { service, emailCodes, mail } = await setup();
+    emailCodes.issue.mockResolvedValueOnce(null);
+
+    await expect(service.startSignup({ email: valid.email })).resolves.toBeUndefined();
+
+    expect(emailCodes.issue).toHaveBeenCalledWith('signup', valid.email, { decoy: true });
+    expect(mail.sendAccountExists).toHaveBeenCalledWith(valid.email, 'Ada');
+    expect(mail.sendSignupCode).not.toHaveBeenCalled();
+  });
+
+  it('returns the sign-up token for the right code', async () => {
+    const { service, emailCodes } = await setup();
+    await expect(service.confirmSignup({ email: 'new@example.com', code: '123456' })).resolves.toEqual({
+      signupToken: 'signup-token-from-the-right-code',
+    });
+    expect(emailCodes.confirmSignup).toHaveBeenCalledWith('new@example.com', '123456');
+  });
 });
 
 describe('AuthService.register', () => {
-  const form = { name: 'Bola', email: 'bola@example.com', password: 'a-long-password' };
+  const form = { name: 'Bola', email: 'bola@example.com', password: 'a-long-password', signupToken: 'signup-token-1234567890' };
 
   it('creates an account without a NIN', async () => {
     const { service, prisma } = await setup();
@@ -144,6 +304,22 @@ describe('AuthService.register', () => {
     expect(data.linkedIds).toBeUndefined();
     expect(body.user.nin).toBeNull();
     expect(prisma.user.findFirst.mock.calls[0][0].where).toEqual({ OR: [{ email: form.email }] });
+  });
+
+  it('spends the sign-up token with the account, whose email is then verified', async () => {
+    const { service, prisma, emailCodes } = await setup();
+    await service.register(form, client);
+    expect(emailCodes.assertSignupToken).toHaveBeenCalledWith(form.email, form.signupToken);
+    expect(emailCodes.spendSignupToken).toHaveBeenCalledWith(prisma, form.email, form.signupToken);
+    expect(prisma.user.create.mock.calls[0][0].data.emailVerifiedAt).toBeInstanceOf(Date);
+  });
+
+  it('creates nothing without a valid sign-up token', async () => {
+    const { service, prisma, emailCodes } = await setup();
+    emailCodes.assertSignupToken.mockRejectedValueOnce(AppException.validation({ signupToken: 'expired' }));
+
+    await expect(service.register(form, client)).rejects.toThrow(AppException);
+    expect(prisma.user.create).not.toHaveBeenCalled();
   });
 
   it('still stores a NIN when one is given', async () => {
@@ -164,25 +340,63 @@ describe('AuthService password reset', () => {
     userId: '6f7c1d1e-0000-4000-8000-000000000001',
     usedAt: null,
     expiresAt: new Date(Date.now() + 60_000),
-    user: { deactivatedAt: null },
+    user: { email: valid.email, name: 'Ada', deactivatedAt: null, emailVerifiedAt: new Date(), hasPassword: true },
     ...overrides,
   });
 
   it('cancels earlier links when a new one is requested', async () => {
-    const { service, prisma, mail } = await setup();
+    const { service, prisma, mail, flush } = await setup();
     await service.forgotPassword({ email: valid.email });
+    await flush();
     expect(prisma.passwordResetToken.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ usedAt: null }) }),
     );
-    expect(mail.sendPasswordResetLink).toHaveBeenCalledTimes(1);
+    expect(mail.sendPasswordReset).toHaveBeenCalledTimes(1);
+    expect(mail.sendPasswordReset).toHaveBeenCalledWith(valid.email, 'Ada', expect.any(String), 30, false);
+    // Only the hash of the emailed token is stored.
+    const token = (mail.sendPasswordReset.mock.calls[0] as unknown[])[2] as string;
+    expect(prisma.passwordResetToken.create.mock.calls[0][0].data.tokenHash).not.toContain(token);
   });
 
-  it('resets the password and revokes every session', async () => {
-    const { service, prisma } = await setup();
+  it('answers before any email work, and does nothing for an unknown address', async () => {
+    const { service, mail } = await setup();
+    await expect(service.forgotPassword({ email: 'nobody@example.com' })).resolves.toBeUndefined();
+    expect(mail.sendInBackground).not.toHaveBeenCalled();
+  });
+
+  it('sends at most one link a minute per account', async () => {
+    const { service, prisma, mail, flush } = await setup();
+    prisma.passwordResetToken.findMany.mockResolvedValue([{ createdAt: new Date(Date.now() - 20_000) }]);
+    await service.forgotPassword({ email: valid.email });
+    await flush();
+    expect(prisma.passwordResetToken.create).not.toHaveBeenCalled();
+    expect(mail.sendPasswordReset).not.toHaveBeenCalled();
+  });
+
+  it('offers an account made with Google a link to set its first password', async () => {
+    const { service, mail, flush } = await setup({ hasPassword: false, googleSub: 'google-sub-1' });
+    await service.forgotPassword({ email: valid.email });
+    await flush();
+    expect(mail.sendPasswordReset).toHaveBeenCalledWith(valid.email, 'Ada', expect.any(String), 30, true);
+  });
+
+  it('resets the password, revokes every session, and emails a notice', async () => {
+    const { service, prisma, mail, flush } = await setup();
     prisma.passwordResetToken.findUnique.mockResolvedValue(liveToken());
     await service.resetPassword(resetDto);
-    expect(prisma.user.update).toHaveBeenCalled();
+    await flush();
+    expect(prisma.user.update.mock.calls[0][0].data).toEqual({ passwordHash: expect.stringMatching(/^\$argon2/), hasPassword: true });
     expect(prisma.session.updateMany).toHaveBeenCalled();
+    expect(mail.sendPasswordChanged).toHaveBeenCalledWith(valid.email, 'Ada', 'reset');
+  });
+
+  it('counts the email as confirmed after a reset, since the link reached the inbox', async () => {
+    const { service, prisma } = await setup();
+    prisma.passwordResetToken.findUnique.mockResolvedValue(
+      liveToken({ user: { email: valid.email, name: 'Ada', deactivatedAt: null, emailVerifiedAt: null, hasPassword: true } }),
+    );
+    await service.resetPassword(resetDto);
+    expect(prisma.user.update.mock.calls[0][0].data.emailVerifiedAt).toBeInstanceOf(Date);
   });
 
   it('lets a token be used only once, even concurrently', async () => {
@@ -197,5 +411,105 @@ describe('AuthService password reset', () => {
     const { service, prisma } = await setup();
     prisma.passwordResetToken.findUnique.mockResolvedValue(liveToken({ user: { deactivatedAt: new Date() } }));
     await expect(service.resetPassword(resetDto)).rejects.toThrow(AppException);
+  });
+});
+
+describe('AuthService.loginWithGoogle', () => {
+  const GOOGLE_SUB = '109876543210987654321';
+  const identity = (overrides: Record<string, unknown> = {}) => ({
+    sub: GOOGLE_SUB,
+    email: valid.email,
+    name: 'Ada Lovelace',
+    ...overrides,
+  });
+
+  it('signs in the account already linked to this Google id', async () => {
+    const { service, google, sessions, activity } = await setup({ googleSub: GOOGLE_SUB });
+    google.identityFromCode.mockResolvedValue(identity());
+
+    const result = await service.loginWithGoogle({ code: 'one-time-code' }, client);
+
+    expect(google.identityFromCode).toHaveBeenCalledWith('one-time-code');
+    expect(result.kind).toBe('session');
+    expect(sessions.create).toHaveBeenCalled();
+    expect(activity.record).toHaveBeenCalledWith(
+      expect.any(String),
+      'auth',
+      'Signed in with Google',
+      expect.anything(),
+    );
+  });
+
+  it('asks for the 2FA code when the linked account has 2FA on', async () => {
+    const { service, google, sessions } = await setup({ googleSub: GOOGLE_SUB, twoFactorEnabled: true });
+    google.identityFromCode.mockResolvedValue(identity());
+
+    const result = await service.loginWithGoogle({ code: 'one-time-code' }, client);
+
+    expect(result.kind).toBe('challenge');
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a deactivated account', async () => {
+    const { service, google } = await setup({ googleSub: GOOGLE_SUB, deactivatedAt: new Date() });
+    google.identityFromCode.mockResolvedValue(identity());
+    await expectInvalidCredentials(service.loginWithGoogle({ code: 'one-time-code' }, client));
+  });
+
+  it('does not link a Google account to an existing password account with the same email', async () => {
+    const { service, google, prisma, sessions } = await setup(); // password account, no googleSub
+    google.identityFromCode.mockResolvedValue(identity());
+
+    const err = await service.loginWithGoogle({ code: 'one-time-code' }, client).catch((e) => e);
+
+    expect(err).toBeInstanceOf(AppException);
+    expect((err as AppException).getStatus()).toBe(409);
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('creates an account for a new Google user, without a usable password or NIN', async () => {
+    const { service, google, prisma, activity } = await setup();
+    google.identityFromCode.mockResolvedValue(identity({ email: 'new@example.com', name: 'Chidi Okeke' }));
+
+    const result = await service.loginWithGoogle({ code: 'one-time-code' }, client);
+
+    expect(result.kind).toBe('session');
+    const data = prisma.user.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({
+      email: 'new@example.com',
+      name: 'Chidi Okeke',
+      googleSub: GOOGLE_SUB,
+      ninStatus: 'not_provided',
+      preferences: { create: {} },
+    });
+    expect(data.passwordHash).toMatch(/^\$argon2/);
+    // Google verified the address; the password is a random secret nobody knows.
+    expect(data.emailVerifiedAt).toBeInstanceOf(Date);
+    expect(data.hasPassword).toBe(false);
+    expect(activity.record).toHaveBeenCalledWith(
+      expect.any(String),
+      'create',
+      'Account created with Google',
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+});
+
+describe('displayName', () => {
+  it("uses Google's name, tidied", () => {
+    expect(displayName('  Ada   Lovelace ', 'ada@example.com')).toBe('Ada Lovelace');
+  });
+
+  it('falls back to the email local part when the name is missing or too short', () => {
+    expect(displayName(undefined, 'chidi.okeke@example.com')).toBe('chidi.okeke');
+    expect(displayName('A', 'chidi@example.com')).toBe('chidi');
+    expect(displayName('', 'x@example.com')).toBe('Karevo user');
+  });
+
+  it('caps the name at 100 characters', () => {
+    expect(displayName('a'.repeat(150), 'ada@example.com')).toHaveLength(100);
   });
 });

@@ -28,6 +28,22 @@ export class ExpiryJob {
     }
   }
 
+  /**
+   * Email codes hold addresses of people who may never have made an account, so
+   * they are kept only as long as the per-address limits look back: one day.
+   */
+  @Cron(CronExpression.EVERY_HOUR)
+  async purgeEmailCodes() {
+    try {
+      const { count } = await this.prisma.emailCode.deleteMany({
+        where: { createdAt: { lt: new Date(Date.now() - 25 * 60 * 60 * 1000) } },
+      });
+      if (count) this.logger.log(`Deleted ${count} old email code(s)`);
+    } catch (err) {
+      this.logger.error('Email code clean-up failed', err as Error);
+    }
+  }
+
   async expireBatch(now: Date): Promise<number> {
     const due = await this.prisma.consentRequest.findMany({
       where: { status: 'active', expiresAt: { lte: now } },

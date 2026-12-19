@@ -130,9 +130,18 @@ model User {
   id                 String    @id @default(uuid()) @db.Uuid
   karevoId           String    @unique
   name               String
+  /// Preset avatar id chosen by the user (e.g. "av-07"); the apps own the artwork. Null = show initials.
+  avatar             String?
+  /// Google account id (`sub`) after signing up with Google. Never re-linked to another account.
+  googleSub          String?   @unique
   /// Stored lower-cased; uniqueness is case-insensitive by construction.
   email              String    @unique
+  /// When the user proved they can read `email`: a sign-up or sign-in code, a password reset link, or Google.
+  /// Null on accounts made before email codes; they confirm at their next password sign-in (D-32).
+  emailVerifiedAt    DateTime?
   passwordHash       String
+  /// False for an account made with Google until it sets a password; `passwordHash` is then of a random secret nobody knows.
+  hasPassword        Boolean   @default(true)
   ninEnc             String?
   /// HMAC of the NIN, for uniqueness checks and login comparison without decrypting.
   ninHash            String?   @unique
@@ -160,6 +169,7 @@ model User {
   activity       ActivityEvent[]
   scanRequests   ScanRequest[]
   passwordResets PasswordResetToken[]
+  emailCodes     EmailCode[]
   exportJobs     DataExportJob[]
   visitQrTokens  VisitQrToken[]
   visitGrants    VisitGrant[]
@@ -540,6 +550,39 @@ model PasswordResetToken {
   expiresAt DateTime
   usedAt    DateTime?
   createdAt DateTime  @default(now())
+}
+
+enum EmailCodePurpose {
+  /// Before an account exists: proves the address (POST /auth/register/start).
+  signup
+  /// An account made before email codes, confirming its address at sign-in.
+  signin
+}
+
+/// A 6-digit code emailed to prove someone can read that inbox (docs/DECISIONS.md, D-32).
+/// Rows are deleted after a day; until then they also enforce the per-address sending limits.
+model EmailCode {
+  id         String           @id @default(uuid()) @db.Uuid
+  purpose    EmailCodePurpose
+  /// Lower-cased address the code was sent to.
+  email      String
+  /// The account, for `signin` codes.
+  userId     String?          @db.Uuid
+  user       User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// HMAC (BLIND_INDEX_KEY) of purpose, address and code. The code itself is only in the email.
+  codeHash   String
+  /// Guesses so far, right or wrong; the code stops working after 5.
+  attempts   Int              @default(0)
+  expiresAt  DateTime
+  /// Set when the right code is entered.
+  verifiedAt DateTime?
+  /// `signup` only: SHA-256 of the one-time token returned for the right code, which POST /auth/register spends.
+  tokenHash  String?          @unique
+  /// Set once it can't be used: replaced by a newer code, out of guesses, or spent.
+  usedAt     DateTime?
+  createdAt  DateTime         @default(now())
+
+  @@index([email, purpose, createdAt(sort: Desc)])
 }
 
 model DataExportJob {

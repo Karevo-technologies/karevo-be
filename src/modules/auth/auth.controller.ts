@@ -13,10 +13,17 @@ import { clientContext } from './device';
 import {
   AccessTokenResponse,
   AuthResponse,
+  ConfirmSignupDto,
+  EmailChallengeResponse,
+  EmailCodeDto,
   ForgotPasswordDto,
+  GoogleAuthDto,
   LoginDto,
   RegisterDto,
+  ResendEmailCodeDto,
   ResetPasswordDto,
+  SignupTokenResponse,
+  StartSignupDto,
   TwoFactorChallengeResponse,
   TwoFactorVerifyDto,
 } from './dto/auth.dto';
@@ -39,6 +46,27 @@ export class AuthController {
     this.allowedOrigins = config.get('CORS_ORIGINS', { infer: true });
   }
 
+  /**
+   * Sign-up step 1: emails a 6-digit code (202). Same answer whether or not the
+   * address has an account; 429 when a code was sent under a minute ago or the
+   * address hit its hourly or daily limit.
+   */
+  @Post('register/start')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Throttle(LIMITS.emailCode)
+  startSignup(@Body() dto: StartSignupDto): Promise<void> {
+    return this.auth.startSignup(dto);
+  }
+
+  /** Sign-up step 2: the code from the email returns `signupToken` for step 3. */
+  @Post('register/verify')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(LIMITS.emailCodeCheck)
+  confirmSignup(@Body() dto: ConfirmSignupDto): Promise<SignupTokenResponse> {
+    return this.auth.confirmSignup(dto);
+  }
+
+  /** Sign-up step 3: name, email, password and `signupToken`. */
   @Post('register')
   @Throttle(LIMITS.register)
   async register(
@@ -58,8 +86,53 @@ export class AuthController {
     @Body() dto: LoginDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<AuthResponse | TwoFactorChallengeResponse> {
+  ): Promise<AuthResponse | TwoFactorChallengeResponse | EmailChallengeResponse> {
     const result = await this.auth.login(dto, clientContext(req));
+    if (result.kind === 'session') this.setCookie(res, result.refreshToken);
+    return result.body;
+  }
+
+  /**
+   * After a login that answered `emailVerificationRequired` (an account that never
+   * confirmed its email): the emailed code. Then the same answers as `login`.
+   */
+  @Post('email/verify')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(LIMITS.emailCodeCheck)
+  async confirmEmail(
+    @Body() dto: EmailCodeDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AuthResponse | TwoFactorChallengeResponse | EmailChallengeResponse> {
+    const result = await this.auth.confirmEmail(dto, clientContext(req));
+    if (result.kind === 'session') this.setCookie(res, result.refreshToken);
+    return result.body;
+  }
+
+  @Post('email/resend')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Throttle(LIMITS.emailCode)
+  resendEmailCode(@Body() dto: ResendEmailCodeDto): Promise<void> {
+    return this.auth.resendEmailCode(dto);
+  }
+
+  /**
+   * Sign in or sign up with Google: `code` comes from the Google Identity
+   * Services popup. Same responses as `login` (session, or 2FA challenge);
+   * 409 when the email already has a password account; 503 when Google
+   * sign-in is not configured. Origin-checked like refresh: Google's popup
+   * code flow needs CSRF protection, and only our dashboards should call it.
+   */
+  @Post('google')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(LIMITS.login)
+  async google(
+    @Body() dto: GoogleAuthDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AuthResponse | TwoFactorChallengeResponse | EmailChallengeResponse> {
+    this.assertTrustedOrigin(req);
+    const result = await this.auth.loginWithGoogle(dto, clientContext(req));
     if (result.kind === 'session') this.setCookie(res, result.refreshToken);
     return result.body;
   }

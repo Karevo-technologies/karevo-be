@@ -28,6 +28,48 @@ export class RegisterDto {
   @MinLength(PASSWORD_MIN, { message: PASSWORD_MESSAGE })
   @MaxLength(128)
   password: string;
+
+  /** From POST /auth/register/verify: proves the email address. Works once, for 30 minutes. */
+  @IsString({ message: 'Confirm your email address first.' })
+  @Length(20, 200, { message: 'Confirm your email address first.' })
+  signupToken: string;
+}
+
+const EMAIL_CODE = /^\d{6}$/;
+const EMAIL_CODE_MESSAGE = 'Enter the 6-digit code from the email';
+
+/** Sign-up step 1: email a code to this address. */
+export class StartSignupDto {
+  @NormalizeEmail()
+  @IsEmail({}, { message: 'Enter a valid email address' })
+  @MaxLength(254)
+  email: string;
+}
+
+/** Sign-up step 2: the code from that email. */
+export class ConfirmSignupDto {
+  @NormalizeEmail()
+  @IsEmail({}, { message: 'Enter a valid email address' })
+  @MaxLength(254)
+  email: string;
+
+  @Matches(EMAIL_CODE, { message: EMAIL_CODE_MESSAGE })
+  code: string;
+}
+
+/** An older account confirming its address at sign-in. */
+export class EmailCodeDto {
+  /** `challengeToken` from the login response */
+  @IsJWT()
+  challengeToken: string;
+
+  @Matches(EMAIL_CODE, { message: EMAIL_CODE_MESSAGE })
+  code: string;
+}
+
+export class ResendEmailCodeDto {
+  @IsJWT()
+  challengeToken: string;
 }
 
 export class LoginDto {
@@ -45,6 +87,13 @@ export class LoginDto {
   @IsString()
   @MaxLength(32)
   nin?: string;
+}
+
+export class GoogleAuthDto {
+  /** One-time authorization code from Google Identity Services (`initCodeClient`, popup mode) */
+  @IsString()
+  @Length(10, 2048)
+  code: string;
 }
 
 export class TwoFactorVerifyDto {
@@ -87,4 +136,17 @@ export interface AuthResponse extends AccessTokenResponse {
 export interface TwoFactorChallengeResponse {
   twoFactorRequired: true;
   challengeToken: string;
+}
+
+/**
+ * Login returns this instead of tokens when the account has never confirmed its
+ * email: a code was emailed; finish with POST /auth/email/verify.
+ */
+export interface EmailChallengeResponse {
+  emailVerificationRequired: true;
+  challengeToken: string;
+}
+
+export interface SignupTokenResponse {
+  signupToken: string;
 }

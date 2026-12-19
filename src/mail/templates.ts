@@ -1,0 +1,205 @@
+/**
+ * Every email Karevo sends, as plain text and simple HTML. No images, web
+ * fonts or tracking: opening one loads nothing from anywhere. Codes stay out
+ * of subjects and preview text, so they don't show on a locked phone's
+ * notifications. Anything typed by a person (names, organisation names) goes
+ * through `esc` before it reaches the HTML.
+ */
+
+export interface OutgoingMail {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}
+
+export type PasswordChange = 'changed' | 'reset' | 'set';
+
+const BRAND = '#3B00C5';
+const INK = '#1B1530';
+const SOFT = '#5B5675';
+const FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+
+const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+export function esc(value: string): string {
+  return value.replace(/[&<>"']/g, (c) => ENTITIES[c]);
+}
+
+/** One line, no control characters: for subjects and greetings built from typed names. */
+function oneLine(value: string, max: number): string {
+  return value.replace(/\p{Cc}+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim();
+}
+
+function greeting(name: string): string {
+  const first = oneLine(name, 100).split(' ')[0]?.slice(0, 40);
+  return first ? `Hi ${first},` : 'Hi,';
+}
+
+/* ---------- HTML building blocks ---------- */
+
+const p = (html: string) => `<p style="margin:0 0 16px;font-size:16px;line-height:24px;color:${INK}">${html}</p>`;
+const small = (html: string) => `<p style="margin:0 0 16px;font-size:14px;line-height:21px;color:${SOFT}">${html}</p>`;
+
+function codeBox(code: string): string {
+  return (
+    `<p style="margin:4px 0 24px"><span style="display:inline-block;padding:14px 22px;border-radius:14px;` +
+    `background:#F1EDFF;color:${BRAND};font-size:32px;line-height:40px;font-weight:700;letter-spacing:8px;` +
+    `font-family:'SFMono-Regular',Menlo,Consolas,monospace">${esc(code)}</span></p>`
+  );
+}
+
+function button(href: string, label: string): string {
+  const url = esc(href);
+  return (
+    `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:4px 0 20px"><tr>` +
+    `<td style="border-radius:999px;background:${BRAND}">` +
+    `<a href="${url}" style="display:inline-block;padding:14px 28px;font-size:16px;font-weight:600;color:#FFFFFF;text-decoration:none;border-radius:999px">${esc(label)}</a>` +
+    `</td></tr></table>` +
+    small(`Button not working? Copy this link into your browser:<br><a href="${url}" style="color:${BRAND};word-break:break-all">${url}</a>`)
+  );
+}
+
+const link = (href: string, label: string) => `<a href="${esc(href)}" style="color:${BRAND};font-weight:600">${esc(label)}</a>`;
+
+function layout(preview: string, body: string): string {
+  return (
+    `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
+    `<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light">` +
+    `<title>Karevo</title></head>` +
+    `<body style="margin:0;padding:0;background:#F4F2FB;font-family:${FONT}">` +
+    `<div style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(preview)}</div>` +
+    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#F4F2FB"><tr><td align="center" style="padding:32px 16px">` +
+    `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:520px;background:#FFFFFF;border-radius:24px"><tr><td style="padding:32px 32px 16px;font-family:${FONT}">` +
+    `<p style="margin:0 0 24px;font-size:22px;font-weight:700;letter-spacing:-0.3px;color:${BRAND}">Karevo</p>` +
+    body +
+    `</td></tr></table>` +
+    `<p style="margin:16px 0 0;font-size:12px;line-height:18px;color:${SOFT};font-family:${FONT}">` +
+    `Karevo &middot; Your health, in your hands.<br>Karevo will never ask for your password or a code by phone, chat or email.</p>` +
+    `</td></tr></table></body></html>`
+  );
+}
+
+/* ---------- The emails ---------- */
+
+export function signupCode(to: string, code: string, minutes: number): OutgoingMail {
+  return {
+    to,
+    subject: 'Your Karevo sign-up code',
+    text: [
+      'Here is your code to finish creating your Karevo account:',
+      '',
+      code,
+      '',
+      `It expires in ${minutes} minutes. Don't share it with anyone.`,
+      '',
+      "If you didn't try to create a Karevo account, ignore this email. No account is made without this code.",
+    ].join('\n'),
+    html: layout(
+      'Finish creating your Karevo account',
+      p('Here is your code to finish creating your Karevo account:') +
+        codeBox(code) +
+        p(`It expires in ${minutes} minutes. Don't share it with anyone.`) +
+        small("If you didn't try to create a Karevo account, ignore this email. No account is made without this code."),
+    ),
+  };
+}
+
+export function signinCode(to: string, name: string, code: string, minutes: number, forgotUrl: string): OutgoingMail {
+  return {
+    to,
+    subject: 'Your Karevo sign-in code',
+    text: [
+      greeting(name),
+      '',
+      'To finish signing in, enter this code:',
+      '',
+      code,
+      '',
+      `We ask once, to confirm this email address is yours. The code expires in ${minutes} minutes. Don't share it with anyone.`,
+      '',
+      `Didn't just sign in? Someone may know your password. Reset it now: ${forgotUrl}`,
+    ].join('\n'),
+    html: layout(
+      'Confirm your email to finish signing in',
+      p(esc(greeting(name))) +
+        p('To finish signing in, enter this code:') +
+        codeBox(code) +
+        p(`We ask once, to confirm this email address is yours. The code expires in ${minutes} minutes. Don't share it with anyone.`) +
+        small(`Didn't just sign in? Someone may know your password. ${link(forgotUrl, 'Reset it now')}.`),
+    ),
+  };
+}
+
+export function accountExists(to: string, name: string, signInUrl: string, forgotUrl: string): OutgoingMail {
+  return {
+    to,
+    subject: 'You already have a Karevo account',
+    text: [
+      greeting(name),
+      '',
+      'Someone, hopefully you, tried to create a Karevo account with this email address. You already have one, so nothing new was created.',
+      '',
+      `Sign in: ${signInUrl}`,
+      `Forgotten your password? Reset it: ${forgotUrl}`,
+      '',
+      "If this wasn't you, ignore this email. Your account hasn't changed.",
+    ].join('\n'),
+    html: layout(
+      'You already have a Karevo account with this email',
+      p(esc(greeting(name))) +
+        p('Someone, hopefully you, tried to create a Karevo account with this email address. You already have one, so nothing new was created.') +
+        button(signInUrl, 'Sign in') +
+        p(`Forgotten your password? ${link(forgotUrl, 'Reset it')}.`) +
+        small("If this wasn't you, ignore this email. Your account hasn't changed."),
+    ),
+  };
+}
+
+export function passwordReset(to: string, name: string, resetUrl: string, minutes: number, setPassword: boolean): OutgoingMail {
+  const intro = setPassword
+    ? 'You sign in to Karevo with Google. Use this link to also set a password, so you can sign in with your email:'
+    : 'Use this link to choose a new password for your Karevo account:';
+  const after = `It works once, for ${minutes} minutes. Saving a new password signs you out on every device.`;
+  const ignore = "If you didn't ask for this, ignore this email. Your password stays the same.";
+  return {
+    to,
+    subject: setPassword ? 'Set a password for your Karevo account' : 'Reset your Karevo password',
+    text: [greeting(name), '', intro, '', resetUrl, '', after, '', ignore].join('\n'),
+    html: layout(
+      setPassword ? 'Set a password for Karevo' : 'Choose a new Karevo password',
+      p(esc(greeting(name))) + p(intro) + button(resetUrl, setPassword ? 'Set a password' : 'Choose a new password') + p(after) + small(ignore),
+    ),
+  };
+}
+
+export function passwordChanged(to: string, name: string, how: PasswordChange, forgotUrl: string): OutgoingMail {
+  const what = {
+    changed: 'The password for your Karevo account was just changed, and your other devices were signed out.',
+    reset: 'The password for your Karevo account was just reset, and you were signed out on every device.',
+    set: 'A password was just added to your Karevo account. You can now also sign in with your email and password.',
+  }[how];
+  return {
+    to,
+    subject: how === 'set' ? 'A password was added to your Karevo account' : 'Your Karevo password was changed',
+    text: [greeting(name), '', what, '', "If this was you, there's nothing else to do.", '', `If it wasn't, reset your password now: ${forgotUrl}`].join(
+      '\n',
+    ),
+    html: layout(
+      'A change to how you sign in to Karevo',
+      p(esc(greeting(name))) + p(what) + p("If this was you, there's nothing else to do.") + p(`If it wasn't, ${link(forgotUrl, 'reset your password now')}.`),
+    ),
+  };
+}
+
+export function orgInvite(to: string, name: string, orgName: string, inviteUrl: string): OutgoingMail {
+  const org = oneLine(orgName, 120);
+  const intro = `${org} has added you to its team on Karevo. Accept the invite to choose your password and sign in.`;
+  const ignore = "The link works once. If you weren't expecting this invite, ignore this email.";
+  return {
+    to,
+    subject: `You're invited to ${org} on Karevo`,
+    text: [greeting(name), '', intro, '', inviteUrl, '', ignore].join('\n'),
+    html: layout(`Join ${org} on Karevo`, p(esc(greeting(name))) + p(esc(intro)) + button(inviteUrl, 'Accept the invite') + small(ignore)),
+  };
+}
