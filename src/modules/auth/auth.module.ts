@@ -5,6 +5,8 @@ import { JwtModule } from '@nestjs/jwt';
 import { Env } from '../../config/env';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { EmailCodeService } from './email-codes';
+import { GoogleIdentityService } from './google-identity';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { PasswordPolicyService } from './password-policy';
 import { SessionService } from './session.service';
@@ -22,8 +24,16 @@ import { SessionService } from './session.service';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, SessionService, PasswordPolicyService, { provide: APP_GUARD, useClass: JwtAuthGuard }],
-  // SettingsModule uses SessionService for the Devices endpoints; AccountModule uses PasswordPolicyService.
-  exports: [SessionService, PasswordPolicyService, JwtModule],
+  providers: [
+    AuthService,
+    SessionService,
+    PasswordPolicyService,
+    GoogleIdentityService,
+    EmailCodeService,
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+  ],
+  // SettingsModule uses SessionService for the Devices endpoints; AccountModule uses PasswordPolicyService,
+  // and GoogleIdentityService to confirm sensitive changes on accounts made with Google.
+  exports: [SessionService, PasswordPolicyService, GoogleIdentityService, JwtModule],
 })
 export class AuthModule {}

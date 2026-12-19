@@ -16,6 +16,8 @@ export enum ErrorCode {
   CONFLICT = 'CONFLICT',
   ACCOUNT_LOCKED = 'ACCOUNT_LOCKED',
   RATE_LIMITED = 'RATE_LIMITED',
+  // The email provider refused or timed out (503); the client may retry.
+  EMAIL_NOT_SENT = 'EMAIL_NOT_SENT',
   NOT_IMPLEMENTED = 'NOT_IMPLEMENTED',
   INTERNAL_ERROR = 'INTERNAL_ERROR',
 }

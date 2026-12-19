@@ -8,7 +8,9 @@ import { toUserView, UserView } from '../../common/presenters/user.presenter';
 import { isTrivialPin } from '../../common/validation/rules';
 import { CryptoService } from '../../crypto/crypto.service';
 import { generateTotpSecret } from '../../crypto/totp';
+import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { GoogleIdentityService } from '../auth/google-identity';
 import { PasswordPolicyService } from '../auth/password-policy';
 import { consumeTotpCode } from '../auth/two-factor';
 import {
@@ -31,6 +33,8 @@ export class AccountService {
     private readonly crypto: CryptoService,
     private readonly activity: ActivityService,
     private readonly passwordPolicy: PasswordPolicyService,
+    private readonly google: GoogleIdentityService,
+    private readonly mail: MailService,
   ) {}
 
   async getMe(me: RequestUser): Promise<UserView> {
@@ -42,9 +46,12 @@ export class AccountService {
   async updateMe(me: RequestUser, dto: UpdateMeDto): Promise<UserView> {
     const user = await this.prisma.user.update({
       where: { id: me.id },
-      data: { name: dto.name },
+      data: {
+        ...(dto.name !== undefined && { name: dto.name }),
+        ...(dto.avatar !== undefined && { avatar: dto.avatar }),
+      },
     });
-    await this.activity.record(me.id, 'auth', 'Profile updated');
+    await this.activity.record(me.id, 'auth', dto.name !== undefined ? 'Profile updated' : 'Profile picture changed');
     return toUserView(user);
   }
 
@@ -52,10 +59,11 @@ export class AccountService {
     const user = await this.prisma.user.findUnique({ where: { id: me.id } });
     if (!user) throw AppException.notFound('User');
 
-    const passwordOk = await this.crypto.verifySecret(user.passwordHash, dto.currentPassword);
-    if (!passwordOk) {
-      throw AppException.validation({ currentPassword: 'Incorrect current password' });
-    }
+    await this.confirmIdentity(user, { password: dto.currentPassword, googleCode: dto.googleCode }, {
+      field: 'currentPassword',
+      missing: 'Enter your current password',
+      wrong: 'Incorrect current password',
+    });
 
     if (await this.passwordPolicy.isBreached(dto.newPassword)) {
       throw AppException.validation({ newPassword: 'This password is too common. Choose another.' });
@@ -66,14 +74,18 @@ export class AccountService {
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: me.id },
-        data: { passwordHash },
+        data: { passwordHash, hasPassword: true },
       });
       await tx.session.updateMany({
         where: { userId: me.id, id: { not: me.sessionId }, revokedAt: null },
         data: { revokedAt: new Date() },
       });
-      await this.activity.record(me.id, 'auth', 'Password changed', {}, tx);
+      await this.activity.record(me.id, 'auth', user.hasPassword ? 'Password changed' : 'Password set', {}, tx);
     });
+
+    this.mail.sendInBackground('password changed', () =>
+      this.mail.sendPasswordChanged(user.email, user.name, user.hasPassword ? 'changed' : 'set'),
+    );
   }
 
   async setPin(me: RequestUser, dto: SetPinDto): Promise<void> {
@@ -89,13 +101,11 @@ export class AccountService {
         throw AppException.validation({ currentPin: 'Incorrect current PIN' });
       }
     } else {
-      if (!dto.password) {
-        throw AppException.validation({ password: 'Password is required to set initial PIN' });
-      }
-      const passwordOk = await this.crypto.verifySecret(user.passwordHash, dto.password);
-      if (!passwordOk) {
-        throw AppException.validation({ password: 'Incorrect password' });
-      }
+      await this.confirmIdentity(user, { password: dto.password, googleCode: dto.googleCode }, {
+        field: 'password',
+        missing: 'Password is required to set initial PIN',
+        wrong: 'Incorrect password',
+      });
     }
 
     if (isTrivialPin(dto.newPin)) {
@@ -193,9 +203,12 @@ export class AccountService {
   }
 
   private async assertCanDisableTwoFactor(user: User, dto: SetTwoFactorDto): Promise<void> {
-    if (dto.password) {
+    if (dto.password && user.hasPassword) {
       if (await this.crypto.verifySecret(user.passwordHash, dto.password)) return;
       throw AppException.validation({ password: 'Incorrect password' });
+    }
+    if (dto.googleCode && !user.hasPassword) {
+      return this.confirmWithGoogle(user, dto.googleCode);
     }
     if (dto.code && user.twoFactorSecretEnc) {
       const secret = this.crypto.decrypt(user.twoFactorSecretEnc);
@@ -229,10 +242,11 @@ export class AccountService {
     const user = await this.prisma.user.findUnique({ where: { id: me.id } });
     if (!user) throw AppException.notFound('User');
 
-    const passwordOk = await this.crypto.verifySecret(user.passwordHash, dto.password);
-    if (!passwordOk) {
-      throw AppException.validation({ password: 'Incorrect password' });
-    }
+    await this.confirmIdentity(user, { password: dto.password, googleCode: dto.googleCode }, {
+      field: 'password',
+      missing: 'Enter your password to confirm',
+      wrong: 'Incorrect password',
+    });
 
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
@@ -245,6 +259,41 @@ export class AccountService {
       });
       await this.activity.record(me.id, 'auth', 'Account deactivated', {}, tx);
     });
+  }
+
+  /**
+   * Proof for a sensitive change. An account with a password gives the password.
+   * One made with Google that has no password gives `googleCode` from a fresh
+   * Google sign-in instead, which must be to the same Google account.
+   */
+  private async confirmIdentity(
+    user: User,
+    proof: { password?: string; googleCode?: string },
+    messages: { field: string; missing: string; wrong: string },
+  ): Promise<void> {
+    if (!user.hasPassword) return this.confirmWithGoogle(user, proof.googleCode);
+    if (!proof.password) throw AppException.validation({ [messages.field]: messages.missing });
+    if (await this.crypto.verifySecret(user.passwordHash, proof.password)) return;
+    throw AppException.validation({ [messages.field]: messages.wrong });
+  }
+
+  private async confirmWithGoogle(user: User, googleCode: string | undefined): Promise<void> {
+    if (!googleCode || !user.googleSub) {
+      throw AppException.validation({ googleCode: 'Confirm with Google to continue.' });
+    }
+    let sub: string;
+    try {
+      ({ sub } = await this.google.identityFromCode(googleCode));
+    } catch (err) {
+      // A bad or reused code is for the user to retry: answer 400, not a 401 that looks like a lost session.
+      if (err instanceof AppException && err.getStatus() === HttpStatus.UNAUTHORIZED) {
+        throw AppException.validation({ googleCode: "Google couldn't confirm it's you. Please try again." });
+      }
+      throw err;
+    }
+    if (sub !== user.googleSub) {
+      throw AppException.validation({ googleCode: "That isn't the Google account you use for Karevo." });
+    }
   }
 
   async requestExport(me: RequestUser): Promise<{ jobId: string }> {

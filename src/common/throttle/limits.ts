@@ -6,6 +6,10 @@ export const LIMITS = {
   login: { default: { limit: 5, ttl: 15 * MINUTE } },
   register: { default: { limit: 10, ttl: 60 * MINUTE } },
   passwordReset: { default: { limit: 5, ttl: 60 * MINUTE } },
+  /** Sending an email code (sign-up, sign-in). Each address has its own stricter limits (email-codes.ts). */
+  emailCode: { default: { limit: 10, ttl: 15 * MINUTE } },
+  /** Checking an email code. Each code also allows only 5 guesses. */
+  emailCodeCheck: { default: { limit: 20, ttl: 15 * MINUTE } },
   pin: { default: { limit: 10, ttl: 15 * MINUTE } },
   /** Routes that check a password or 2FA code for a signed-in user. */
   accountSecurity: { default: { limit: 10, ttl: 15 * MINUTE } },

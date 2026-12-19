@@ -1,12 +1,12 @@
 # Decisions
 
-These are the places where the backend departs from, or adds to, its specs: the **Karevo Users Dashboard — Backend Technical Spec** (Oct 28, 2026) for D-01 to D-21, and the admin spec plus [ORG_AND_ADMIN_PLAN.md](ORG_AND_ADMIN_PLAN.md) for D-22 onwards. Each entry says what was decided and why. Review them, and change the spec or the code wherever you disagree.
+These are the places where the backend departs from, or adds to, its specs: the **Karevo Users Dashboard — Backend Technical Spec** (Oct 28, 2026) for D-01 to D-21 and D-32 onwards, and the admin spec plus [ORG_AND_ADMIN_PLAN.md](ORG_AND_ADMIN_PLAN.md) for D-22 to D-31. Each entry says what was decided and why. Review them, and change the spec or the code wherever you disagree.
 
 Status: **Proposed** until reviewed. Change it to **Accepted** or **Rejected** in the entry itself.
 
 ## Endpoints added or changed
 
-The spec defines 32 endpoints. The scaffold has 38: six are added (D-01, D-02, D-03 and D-05), and one changes its method (D-04).
+The spec defines 32 endpoints. The scaffold has 43: eleven are added (D-01, D-02, D-03, D-05, D-32 and D-34), one changes its method (D-04), and `POST /auth/register` takes a new field (D-32).
 
 | # | Change | Endpoint(s) |
 | --- | --- | --- |
@@ -15,6 +15,8 @@ The spec defines 32 endpoints. The scaffold has 38: six are added (D-01, D-02, D
 | D-03 | Password reset | `POST /auth/password/forgot`, `POST /auth/password/reset` |
 | D-04 | Export is `POST`, not `GET` | `POST /me/export` |
 | D-05 | The ID-card endpoint the spec mentions | `GET /me/id-card` |
+| D-32 | Email codes at sign-up, and once for older accounts | `POST /auth/register/start`, `POST /auth/register/verify`, `POST /auth/email/verify`, `POST /auth/email/resend`; `signupToken` on `POST /auth/register` |
+| D-34 | Google sign-in | `POST /auth/google` |
 
 ### D-01 · 2FA login step · Proposed
 
@@ -41,8 +43,8 @@ TOTP only. This answers the spec's open question "TOTP app, SMS, or both?" provi
 
 The spec has no forgot-password flow.
 
-- `POST /auth/password/forgot {email}` always returns `202`, so it never reveals whether an account exists. It stores the SHA-256 of a random token with a 30-minute expiry and emails a link.
-- `POST /auth/password/reset {token, newPassword}` applies the same password rules as registration, marks the token used, **revokes every session**, and logs an `auth` event.
+- `POST /auth/password/forgot {email}` always returns `202` straight away and sends in the background, so neither the answer nor its timing reveals whether an account exists. It stores the SHA-256 of a random token with a 30-minute expiry and emails `USER_DASHBOARD_URL/reset-password#token=…` (D-33). The token sits after `#`, so it never reaches a server log or a `Referer` header. Each account gets at most one link a minute and 5 an hour.
+- `POST /auth/password/reset {token, newPassword}` applies the same password rules as registration, marks the token used, **revokes every session**, and logs an `auth` event. Opening the link proves the address, so it also sets `emailVerifiedAt` if empty (D-32) and `hasPassword` (D-34). Then it emails the owner that the password changed, so a reset they didn't ask for doesn't go unnoticed.
 
 ### D-04 · `POST /me/export` · Proposed
 
@@ -157,6 +159,35 @@ The challenge is a `200` with `twoFactorRequired: true`, not an error status. It
 
 `NIN_PROVIDER=stub` marks every pending NIN verified within about a minute, so engineers can exercise the NIN-gated flows locally. Startup fails if the stub is configured in production.
 
+### D-32 · Email ownership codes · Proposed
+
+In the spec, sign-up creates an account for whatever address is typed, without checking that the person can read it. Anyone could open an account in someone else's name, and receive nothing that proves otherwise.
+
+- Sign-up is three calls. `POST /auth/register/start {email}` emails a 6-digit code. `POST /auth/register/verify {email, code}` returns a `signupToken`. `POST /auth/register` requires it: the token is random, stored as a SHA-256 hash, valid for 30 minutes, and spent in the transaction that creates the account.
+- `register/start` always returns `202`. If the address already has an account, its owner gets a "you already have a Karevo account" email instead of a code. The answer and its timing don't reveal which addresses are registered, and the owner learns that someone tried.
+- Codes come from a CSPRNG, are stored as an HMAC (`BLIND_INDEX_KEY`) and compared in constant time. Each lasts 10 minutes and allows 5 guesses, counted before checking; a new code cancels the old ones. Per address and purpose: one a minute, 5 an hour, 10 a day, enforced under a Postgres advisory lock so parallel requests can't slip past. The route throttles (`emailCode`, `emailCodeCheck`) apply on top. At most 50 guesses a day against a million possible codes gives a guesser a 1-in-20,000 chance per address per day.
+- Accounts made before this have `emailVerifiedAt = null` and confirm their address once, at their next password sign-in: `POST /auth/login` returns `200 {emailVerificationRequired: true, challengeToken}` and emails a code, `POST /auth/email/verify {challengeToken, code}` confirms it and signs in (2FA still applies), and `POST /auth/email/resend {challengeToken}` sends another. The challenge token is a 15-minute JWT with `typ: "email"`, which the guard never accepts as an access token. Accounts made with Google, and passwords reset by email link, count as confirmed.
+
+Codes rather than links: the code is typed into the tab that asked for it, so the account is finished on the device that started it, and mail scanners that open every link can't confirm anything.
+
+### D-33 · Email delivery through Resend · Proposed
+
+`MailService` sends through Resend's REST API with `fetch` (no SDK): `MAIL_TRANSPORT=resend`, `RESEND_API_KEY`, `MAIL_FROM`. `MAIL_TRANSPORT=console`, the development default, writes each email to the log instead.
+
+- The API refuses to start in production with `console` (it would write codes and reset links to the log), with `resend` but no key or sender, or with a `USER_DASHBOARD_URL` that isn't https.
+- Emails are plain text plus simple HTML, with no images, tracking pixels or click tracking. Codes are kept out of the subject and the preview line that phones show in notifications. Every email ends by saying Karevo never asks for a password or code by phone, chat or email.
+- A failed send answers `503 EMAIL_NOT_SENT` where the person waits for the email (codes). Emails sent in the background (reset links, "password changed") are logged instead. Failure logs name the subject, never the address, code or link.
+- The sending domain must be verified in Resend with the DNS records it gives (SPF and DKIM), plus a DMARC record.
+
+### D-34 · Google sign-in · Proposed
+
+The spec has email and password only. `POST /auth/google {code}` takes the one-time code from Google's popup (Google Identity Services, code model), exchanges it on the server with `GOOGLE_CLIENT_SECRET`, and verifies the ID token. Google must report the email as verified. No Google token reaches the browser or is stored; the account keeps only Google's user id (`googleSub`).
+
+- A known Google id signs in, with 2FA and deactivation handled as in login. An unknown one creates an account with `emailVerifiedAt` set and `hasPassword: false`.
+- If the address already belongs to a Karevo account, the answer is `409` and nothing is linked. An account made before D-32 may have been opened by someone else in the address owner's name; linking would hand the owner an account whose creator still knows its password (pre-account takeover).
+- Accounts without a password confirm sensitive changes (setting or changing the password, a first PIN, turning 2FA off, deactivating) with a fresh Google popup: the request carries `googleCode`, and the API checks it belongs to the same `googleSub`. "Forgot password" also works for them and sets their first password.
+- Origin-checked like refresh. `503` when `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` is unset. The users dashboard hides its Google buttons when `VITE_GOOGLE_CLIENT_ID` is unset.
+
 ## Response shapes
 
 ### D-16 · The records list leaves out `details` · Proposed
@@ -209,9 +240,9 @@ Staff sign in with email and password only. Every staff account is created by in
 
 ### D-26 · Invite responses include the invite link · Proposed
 
-`POST /org/members`, `POST /org/members/:id/invite`, `POST /admin/orgs` and `POST /admin/orgs/:id/admins` return `inviteUrl` (`ORG_DASHBOARD_URL/auth/accept-invite?token=…`). No email is sent yet, so the person sending the invite passes the link on themselves.
+`POST /org/members`, `POST /org/members/:id/invite`, `POST /admin/orgs` and `POST /admin/orgs/:id/admins` return `inviteUrl` (`ORG_DASHBOARD_URL/auth/accept-invite?token=…`). The invite is also emailed now (D-33); `inviteUrl` is still returned so the dashboards that show it keep working.
 
-The link is a credential: it sets the account's password. The token is stored only as a SHA-256 hash, works once, and stops working when a new invite is sent. When email delivery is live, stop returning `inviteUrl`.
+The link is a credential: it sets the account's password. The token is stored only as a SHA-256 hash, works once, and stops working when a new invite is sent. Once the dashboards stop showing the link, stop returning `inviteUrl`, so the person sending an invite can't use it themselves.
 
 ### D-27 · Audit tables are append-only in the database · Proposed
 

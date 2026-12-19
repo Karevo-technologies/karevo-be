@@ -3,6 +3,8 @@ import { ActivityService } from '../../activity/activity.service';
 import { CryptoService } from '../../crypto/crypto.service';
 import { currentTotpStep, generateTotpCode, generateTotpSecret } from '../../crypto/totp';
 import { PrismaService } from '../../prisma/prisma.service';
+import { MailService } from '../../mail/mail.service';
+import { GoogleIdentityService } from '../auth/google-identity';
 import { PasswordPolicyService } from '../auth/password-policy';
 import { AccountService } from './account.service';
 
@@ -11,6 +13,8 @@ describe('AccountService', () => {
   let prisma: any;
   let crypto: any;
   let activity: any;
+  let google: { identityFromCode: jest.Mock };
+  let mail: { sendInBackground: jest.Mock; sendPasswordChanged: jest.Mock };
 
   const me = { id: 'user-1', sessionId: 'sess-1', ninStatus: 'verified' as const };
 
@@ -45,11 +49,15 @@ describe('AccountService', () => {
     activity = {
       record: jest.fn(),
     };
+    google = { identityFromCode: jest.fn() };
+    mail = { sendInBackground: jest.fn(), sendPasswordChanged: jest.fn() };
     service = new AccountService(
       prisma as PrismaService,
       crypto as CryptoService,
       activity as ActivityService,
       { isBreached: jest.fn(async () => false) } as unknown as PasswordPolicyService,
+      google as unknown as GoogleIdentityService,
+      mail as unknown as MailService,
     );
   });
 
@@ -70,10 +78,36 @@ describe('AccountService', () => {
     expect(activity.record).toHaveBeenCalledWith('user-1', 'auth', 'Profile updated');
   });
 
+  it('sets only the avatar when only the avatar is sent, and can clear it', async () => {
+    const row = {
+      id: 'user-1',
+      karevoId: 'KV-1234-5678',
+      name: 'Ada',
+      email: 'ada@example.com',
+      ninLast4: null,
+      ninStatus: 'verified',
+      twoFactorEnabled: false,
+      createdAt: new Date(),
+    };
+    prisma.user.update.mockResolvedValueOnce({ ...row, avatar: 'av-07' });
+
+    const res = await service.updateMe(me, { avatar: 'av-07' });
+    expect(prisma.user.update).toHaveBeenLastCalledWith({ where: { id: 'user-1' }, data: { avatar: 'av-07' } });
+    expect(res.avatar).toBe('av-07');
+    expect(activity.record).toHaveBeenLastCalledWith('user-1', 'auth', 'Profile picture changed');
+
+    prisma.user.update.mockResolvedValueOnce({ ...row, avatar: null });
+    await service.updateMe(me, { avatar: null });
+    expect(prisma.user.update).toHaveBeenLastCalledWith({ where: { id: 'user-1' }, data: { avatar: null } });
+  });
+
   it('changes password, revokes other sessions, and hashes with argon2', async () => {
     prisma.user.findUnique.mockResolvedValue({
       id: 'user-1',
+      email: 'ada@example.com',
+      name: 'Ada',
       passwordHash: 'old-hash',
+      hasPassword: true,
     });
     crypto.verifySecret.mockResolvedValue(true);
 
@@ -88,6 +122,94 @@ describe('AccountService', () => {
       }),
     );
     expect(activity.record).toHaveBeenCalledWith('user-1', 'auth', 'Password changed', {}, prisma);
+    expect(prisma.user.update.mock.calls[0][0].data).toEqual({ passwordHash: 'hash:brand-new-strong-password', hasPassword: true });
+    expect(mail.sendInBackground).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for the current password when a password account sends only a Google code', async () => {
+    prisma.user.findUnique.mockResolvedValue({ id: 'user-1', passwordHash: 'old-hash', hasPassword: true, googleSub: 'g-1' });
+
+    const err = await service
+      .changePassword(me, { googleCode: 'google-one-time-code', newPassword: 'brand-new-strong-password' })
+      .catch((e) => e);
+
+    expect(err).toBeInstanceOf(AppException);
+    expect(err.fields).toEqual({ currentPassword: 'Enter your current password' });
+    expect(google.identityFromCode).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  describe('an account made with Google, without a password', () => {
+    const googleUser = {
+      id: 'user-1',
+      email: 'ada@example.com',
+      name: 'Ada',
+      passwordHash: 'hash-of-a-random-secret',
+      hasPassword: false,
+      googleSub: 'google-sub-1',
+      twoFactorEnabled: false,
+    };
+    const sameGoogleAccount = { sub: 'google-sub-1', email: 'ada@example.com', name: 'Ada' };
+
+    beforeEach(() => {
+      prisma.user.findUnique.mockResolvedValue(googleUser);
+    });
+
+    it('sets its first password after a fresh Google sign-in to the same account', async () => {
+      google.identityFromCode.mockResolvedValue(sameGoogleAccount);
+
+      await service.changePassword(me, { googleCode: 'google-one-time-code', newPassword: 'brand-new-strong-password' });
+
+      expect(google.identityFromCode).toHaveBeenCalledWith('google-one-time-code');
+      expect(crypto.verifySecret).not.toHaveBeenCalled();
+      expect(prisma.user.update.mock.calls[0][0].data).toEqual({ passwordHash: 'hash:brand-new-strong-password', hasPassword: true });
+      expect(activity.record).toHaveBeenCalledWith('user-1', 'auth', 'Password set', {}, prisma);
+    });
+
+    it('refuses a different Google account', async () => {
+      google.identityFromCode.mockResolvedValue({ sub: 'someone-else', email: 'eve@example.com', name: 'Eve' });
+
+      const err = await service
+        .changePassword(me, { googleCode: 'google-one-time-code', newPassword: 'brand-new-strong-password' })
+        .catch((e) => e);
+
+      expect(err.fields).toEqual({ googleCode: "That isn't the Google account you use for Karevo." });
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('needs the Google code: a password does not do', async () => {
+      const err = await service.deactivate(me, { password: 'anything' }).catch((e) => e);
+
+      expect(err.fields).toEqual({ googleCode: 'Confirm with Google to continue.' });
+      expect(crypto.verifySecret).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('turns a failed Google sign-in into a 400 the user can retry, not a 401', async () => {
+      google.identityFromCode.mockRejectedValue(AppException.unauthenticated("Google sign-in didn't work. Please try again."));
+
+      const err = await service.deactivate(me, { googleCode: 'reused-code' }).catch((e) => e);
+
+      expect(err.getStatus()).toBe(400);
+      expect(err.fields).toEqual({ googleCode: "Google couldn't confirm it's you. Please try again." });
+    });
+
+    it('deactivates after a fresh Google sign-in', async () => {
+      google.identityFromCode.mockResolvedValue(sameGoogleAccount);
+
+      await service.deactivate(me, { googleCode: 'google-one-time-code' });
+
+      expect(prisma.user.update).toHaveBeenCalledWith(expect.objectContaining({ data: { deactivatedAt: expect.any(Date) } }));
+      expect(activity.record).toHaveBeenCalledWith('user-1', 'auth', 'Account deactivated', {}, prisma);
+    });
+
+    it('sets a first PIN after a fresh Google sign-in', async () => {
+      google.identityFromCode.mockResolvedValue(sameGoogleAccount);
+
+      await service.setPin(me, { googleCode: 'google-one-time-code', newPin: '4821' });
+
+      expect(activity.record).toHaveBeenCalledWith('user-1', 'auth', 'PIN changed', {}, prisma);
+    });
   });
 
   it('aggregates summary counts correctly', async () => {
@@ -126,6 +248,7 @@ describe('AccountService', () => {
       id: 'user-1',
       email: 'ada@example.com',
       passwordHash: 'hash',
+      hasPassword: true,
       twoFactorEnabled: true,
       twoFactorSecretEnc: 'enc-secret',
       twoFactorLastStep: null,

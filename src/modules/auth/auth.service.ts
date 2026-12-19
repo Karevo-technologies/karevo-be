@@ -7,24 +7,40 @@ import { CryptoService } from '../../crypto/crypto.service';
 import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ClientContext, describeDevice } from './device';
+import { User } from '@prisma/client';
 import {
   AuthResponse,
+  ConfirmSignupDto,
+  EmailChallengeResponse,
+  EmailCodeDto,
   ForgotPasswordDto,
+  GoogleAuthDto,
   LoginDto,
   RegisterDto,
+  ResendEmailCodeDto,
   ResetPasswordDto,
+  SignupTokenResponse,
+  StartSignupDto,
   TwoFactorChallengeResponse,
   TwoFactorVerifyDto,
 } from './dto/auth.dto';
+import { EMAIL_CODE_MINUTES, EmailCodeService } from './email-codes';
+import { GoogleIdentity, GoogleIdentityService } from './google-identity';
 import { PasswordPolicyService } from './password-policy';
 import { SessionService } from './session.service';
 import { consumeTotpCode } from './two-factor';
 
 const TWO_FACTOR_CHALLENGE_TTL = 300;
+/** Time to open the email and type the code when an older account signs in. */
+const EMAIL_CHALLENGE_TTL = 15 * 60;
+const RESET_LINK_MINUTES = 30;
+/** Per account: one reset email a minute and 5 an hour, so nobody can flood an inbox. */
+const RESET_EMAIL_GAP_MS = 60_000;
+const RESET_EMAILS_PER_HOUR = 5;
 
 export type LoginResult =
   | { kind: 'session'; body: AuthResponse; refreshToken: string }
-  | { kind: 'challenge'; body: TwoFactorChallengeResponse };
+  | { kind: 'challenge'; body: TwoFactorChallengeResponse | EmailChallengeResponse };
 
 @Injectable()
 export class AuthService {
@@ -39,9 +55,33 @@ export class AuthService {
     private readonly jwt: JwtService,
     private readonly mail: MailService,
     private readonly passwordPolicy: PasswordPolicyService,
+    private readonly google: GoogleIdentityService,
+    private readonly emailCodes: EmailCodeService,
   ) {}
 
+  /**
+   * Sign-up step 1: email a 6-digit code to the address (202). When the address
+   * already has an account, its owner gets a "you already have an account" email
+   * instead and no usable code exists. The response, its timing and the limits
+   * are the same either way, so this can't reveal who has an account.
+   */
+  async startSignup(dto: StartSignupDto): Promise<void> {
+    const existing = await this.prisma.user.findUnique({ where: { email: dto.email }, select: { name: true } });
+    const code = await this.emailCodes.issue('signup', dto.email, { decoy: !!existing });
+    if (existing) await this.mail.sendAccountExists(dto.email, existing.name);
+    else if (code) await this.mail.sendSignupCode(dto.email, code, EMAIL_CODE_MINUTES);
+  }
+
+  /** Sign-up step 2: the right code returns the one-time token that `register` needs. */
+  async confirmSignup(dto: ConfirmSignupDto): Promise<SignupTokenResponse> {
+    return { signupToken: await this.emailCodes.confirmSignup(dto.email, dto.code) };
+  }
+
+  /** Sign-up step 3. `signupToken` proves the address, so every new password account has a verified email. */
   async register(dto: RegisterDto, client: ClientContext): Promise<{ body: AuthResponse; refreshToken: string }> {
+    // Fail fast on an expired confirmation; the token is spent with the account, below.
+    await this.emailCodes.assertSignupToken(dto.email, dto.signupToken);
+
     if (await this.passwordPolicy.isBreached(dto.password)) {
       throw AppException.validation({ password: 'This password is too common. Choose another.' });
     }
@@ -64,11 +104,13 @@ export class AuthService {
     const ninLast4 = nin ? nin.slice(-4) : null;
 
     const { user, session, refreshToken } = await this.prisma.$transaction(async (tx) => {
+      await this.emailCodes.spendSignupToken(tx, dto.email, dto.signupToken);
       const user = await tx.user.create({
         data: {
           karevoId,
           name: dto.name,
           email: dto.email,
+          emailVerifiedAt: new Date(),
           passwordHash,
           ninEnc,
           ninHash,
@@ -105,6 +147,61 @@ export class AuthService {
       throw AppException.invalidCredentials();
     }
 
+    if (!user.emailVerifiedAt) return this.emailChallenge(user);
+    return this.signIn(user, client, 'Signed in');
+  }
+
+  /**
+   * Second step for an account made before email codes (its address was never
+   * checked): the right code confirms the address once, then signs in exactly
+   * as `login` would, 2FA included.
+   */
+  async confirmEmail(dto: EmailCodeDto, client: ClientContext): Promise<LoginResult> {
+    const user = await this.userFromEmailChallenge(dto.challengeToken);
+    await this.emailCodes.confirmSignin(user.email, dto.code);
+    const confirmed = await this.prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
+    await this.activity.record(user.id, 'auth', 'Email address confirmed');
+    return this.signIn(confirmed, client, 'Signed in');
+  }
+
+  /** A new sign-in code for that step, within the per-address limits. */
+  async resendEmailCode(dto: ResendEmailCodeDto): Promise<void> {
+    const user = await this.userFromEmailChallenge(dto.challengeToken);
+    const code = await this.emailCodes.issue('signin', user.email, { userId: user.id });
+    if (code) await this.mail.sendSigninCode(user.email, user.name, code, EMAIL_CODE_MINUTES);
+  }
+
+  /**
+   * Sign in or sign up with Google (popup code flow, see google-identity.ts).
+   * Known Google account: signs in, with 2FA and deactivation handled as in
+   * `login`. Unknown Google account with an unused email: creates the account.
+   *
+   * Unknown Google account whose email already has a Karevo account: refused,
+   * not linked. Accounts made before email codes may not belong to whoever owns
+   * that address, and linking would let that person into this one later
+   * (pre-account takeover). Signing in with the password, or resetting it
+   * (which proves the address), is the way in.
+   */
+  async loginWithGoogle(dto: GoogleAuthDto, client: ClientContext): Promise<LoginResult> {
+    const google = await this.google.identityFromCode(dto.code);
+
+    const user = await this.prisma.user.findUnique({ where: { googleSub: google.sub } });
+    if (user) {
+      if (user.deactivatedAt) throw AppException.invalidCredentials();
+      return this.signIn(user, client, 'Signed in with Google');
+    }
+
+    const sameEmail = await this.prisma.user.findUnique({ where: { email: google.email }, select: { id: true } });
+    if (sameEmail) {
+      throw AppException.conflict(
+        'An account with this email already exists. Sign in with your email and password, or reset your password.',
+      );
+    }
+    return this.createGoogleAccount(google, client);
+  }
+
+  /** Password checked (or Google verified): 2FA challenge if it is on, else a new session. */
+  private async signIn(user: User, client: ClientContext, event: string): Promise<LoginResult> {
     if (user.twoFactorEnabled) {
       const challengeToken = await this.jwt.signAsync(
         { sub: user.id, typ: '2fa' },
@@ -114,7 +211,67 @@ export class AuthService {
     }
 
     const { session, refreshToken } = await this.sessions.create(user.id, client);
-    await this.activity.record(user.id, 'auth', 'Signed in', this.where(session));
+    await this.activity.record(user.id, 'auth', event, this.where(session));
+    const tokens = await this.sessions.issueAccessToken(user.id, session.id);
+    return { kind: 'session', body: { ...tokens, user: toUserView(user) }, refreshToken };
+  }
+
+  /**
+   * The password was right but the address was never checked: email a code and
+   * answer with a challenge instead of a session. Signing in again within a
+   * minute keeps the code already sent.
+   */
+  private async emailChallenge(user: User): Promise<LoginResult> {
+    const code = await this.emailCodes.issue('signin', user.email, { userId: user.id, keepRecent: true });
+    if (code) await this.mail.sendSigninCode(user.email, user.name, code, EMAIL_CODE_MINUTES);
+    const challengeToken = await this.jwt.signAsync({ sub: user.id, typ: 'email' }, { expiresIn: EMAIL_CHALLENGE_TTL });
+    return { kind: 'challenge', body: { emailVerificationRequired: true, challengeToken } };
+  }
+
+  private async userFromEmailChallenge(challengeToken: string): Promise<User> {
+    let payload: { sub?: unknown; typ?: unknown } | undefined;
+    try {
+      payload = await this.jwt.verifyAsync(challengeToken);
+    } catch {
+      throw AppException.unauthenticated('That took too long. Please sign in again.');
+    }
+    if (payload?.typ !== 'email' || typeof payload.sub !== 'string') {
+      throw AppException.unauthenticated('Please sign in again.');
+    }
+    const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
+    if (!user || user.deactivatedAt) throw AppException.invalidCredentials();
+    if (user.emailVerifiedAt) throw AppException.unauthenticated('Your email is already confirmed. Please sign in again.');
+    return user;
+  }
+
+  private async createGoogleAccount(google: GoogleIdentity, client: ClientContext): Promise<LoginResult> {
+    // No password yet (hasPassword false): store the hash of a random secret nobody knows.
+    // Profile settings or "Forgot password" can set a real one.
+    const [passwordHash, karevoId] = await Promise.all([
+      this.crypto.hashSecret(this.crypto.randomToken()),
+      this.uniqueKarevoId(),
+    ]);
+
+    const { user, session, refreshToken } = await this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          karevoId,
+          name: google.name,
+          email: google.email,
+          // Google checked it: identityFromCode requires email_verified.
+          emailVerifiedAt: new Date(),
+          googleSub: google.sub,
+          passwordHash,
+          hasPassword: false,
+          ninStatus: 'not_provided',
+          preferences: { create: {} },
+        },
+      });
+      const { session, refreshToken } = await this.sessions.create(user.id, client, tx);
+      await this.activity.record(user.id, 'create', 'Account created with Google', this.where(session), tx);
+      return { user, session, refreshToken };
+    });
+
     const tokens = await this.sessions.issueAccessToken(user.id, session.id);
     return { kind: 'session', body: { ...tokens, user: toUserView(user) }, refreshToken };
   }
@@ -173,51 +330,58 @@ export class AuthService {
   }
 
   /**
-   * Always 202, whether or not the email exists. Create a PasswordResetToken
-   * (store sha256 of a randomToken(), 30 min expiry) and email the link.
+   * Always 202, whether or not the email has an account, and the response never
+   * waits for the email, so its timing can't tell either. For an active account,
+   * a link is emailed in the background (see emailResetLink).
    */
   async forgotPassword(dto: ForgotPasswordDto): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
-    if (!user || user.deactivatedAt) {
-      return;
-    }
+    if (!user || user.deactivatedAt) return;
+    this.mail.sendInBackground('password reset', () => this.emailResetLink(user));
+  }
 
+  /**
+   * Stores the SHA-256 of a random token (30 minutes; only the newest link
+   * works) and emails the link: at most one a minute and 5 an hour per account.
+   */
+  private async emailResetLink(user: User): Promise<void> {
     const token = this.crypto.randomToken();
-    const tokenHash = this.crypto.sha256(token);
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + 30 * 60 * 1000);
+    const issued = await this.prisma.$transaction(async (tx) => {
+      // One request at a time per account, so parallel requests can't slip past the limits.
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${user.id}::uuid FOR UPDATE`;
+      const now = new Date();
+      const recent = await tx.passwordResetToken.findMany({
+        where: { userId: user.id, createdAt: { gt: new Date(now.getTime() - 60 * 60_000) } },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      });
+      const tooSoon = recent[0] && now.getTime() - recent[0].createdAt.getTime() < RESET_EMAIL_GAP_MS;
+      if (tooSoon || recent.length >= RESET_EMAILS_PER_HOUR) return false;
 
-    // Only the newest link works: requesting another one cancels the earlier ones.
-    await this.prisma.$transaction([
-      this.prisma.passwordResetToken.updateMany({
-        where: { userId: user.id, usedAt: null },
-        data: { usedAt: now },
-      }),
-      this.prisma.passwordResetToken.create({
+      // Only the newest link works: requesting another one cancels the earlier ones.
+      await tx.passwordResetToken.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: now } });
+      await tx.passwordResetToken.create({
         data: {
           userId: user.id,
-          tokenHash,
-          expiresAt,
+          tokenHash: this.crypto.sha256(token),
+          expiresAt: new Date(now.getTime() + RESET_LINK_MINUTES * 60_000),
         },
-      }),
-    ]);
-
-    await this.mail.sendPasswordResetLink({
-      to: user.email,
-      name: user.name,
-      token,
+      });
+      return true;
     });
+    if (issued) await this.mail.sendPasswordReset(user.email, user.name, token, RESET_LINK_MINUTES, !user.hasPassword);
   }
 
   /**
    * Validate the token, set the new password (same rules as register), mark the
-   * token used, revoke every session, and record an `auth` activity event.
+   * token used, revoke every session, and record an `auth` activity event. The
+   * link reached the inbox, so the address counts as confirmed too.
    */
   async resetPassword(dto: ResetPasswordDto): Promise<void> {
     const tokenHash = this.crypto.sha256(dto.token);
     const resetToken = await this.prisma.passwordResetToken.findUnique({
       where: { tokenHash },
-      include: { user: { select: { deactivatedAt: true } } },
+      include: { user: { select: { email: true, name: true, deactivatedAt: true, emailVerifiedAt: true, hasPassword: true } } },
     });
 
     const now = new Date();
@@ -242,7 +406,7 @@ export class AuthService {
 
       await tx.user.update({
         where: { id: resetToken.userId },
-        data: { passwordHash },
+        data: { passwordHash, hasPassword: true, ...(!resetToken.user.emailVerifiedAt && { emailVerifiedAt: now }) },
       });
       await tx.session.updateMany({
         where: { userId: resetToken.userId, revokedAt: null },
@@ -250,6 +414,9 @@ export class AuthService {
       });
       await this.activity.record(resetToken.userId, 'auth', 'Password reset', {}, tx);
     });
+
+    const { email, name, hasPassword } = resetToken.user;
+    this.mail.sendInBackground('password changed', () => this.mail.sendPasswordChanged(email, name, hasPassword ? 'reset' : 'set'));
   }
 
   private where(session: { deviceName: string; location: string | null }) {

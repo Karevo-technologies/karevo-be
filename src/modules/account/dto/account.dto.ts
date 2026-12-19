@@ -1,4 +1,5 @@
-import { IsBoolean, IsOptional, IsString, Length, Matches, MaxLength, MinLength } from 'class-validator';
+import { applyDecorators } from '@nestjs/common';
+import { IsBoolean, IsOptional, IsString, Length, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import {
   PASSWORD_MESSAGE,
   PASSWORD_MIN,
@@ -7,17 +8,40 @@ import {
 } from '../../../common/validation/rules';
 import { Trim } from '../../../common/validation/transforms';
 
+/** Preset avatar ids the apps ship artwork for: av-01 … av-24. */
+export const AVATAR_ID = /^av-(0[1-9]|1[0-9]|2[0-4])$/;
+
+/** Send only what changes. `avatar: null` goes back to initials. */
 export class UpdateMeDto {
+  @IsOptional()
   @Trim()
   @IsString()
   @Length(2, 100)
-  name: string;
+  name?: string;
+
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsString()
+  @Matches(AVATAR_ID, { message: 'Choose one of the avatars shown' })
+  avatar?: string | null;
 }
 
+/**
+ * An account made with Google has no password until it sets one (`hasPassword`
+ * false in GET /me). It confirms sensitive changes with this instead: a
+ * one-time code from Google's popup, signing in to the same Google account.
+ */
+const GoogleCode = () => applyDecorators(IsOptional(), IsString(), Length(10, 2048));
+
 export class ChangePasswordDto {
+  /** Required when the account has a password. */
+  @IsOptional()
   @IsString()
   @MinLength(1)
-  currentPassword: string;
+  currentPassword?: string;
+
+  /** Instead of currentPassword, for an account without one: sets its first password. */
+  @GoogleCode()
+  googleCode?: string;
 
   @IsString()
   @MinLength(PASSWORD_MIN, { message: PASSWORD_MESSAGE })
@@ -35,6 +59,10 @@ export class SetPinDto {
   @IsOptional()
   @IsString()
   password?: string;
+
+  /** Instead of `password`, for an account without one. */
+  @GoogleCode()
+  googleCode?: string;
 
   @Matches(PIN_REGEX, { message: PIN_MESSAGE })
   newPin: string;
@@ -57,6 +85,10 @@ export class SetTwoFactorDto {
   @IsOptional()
   @Matches(/^\d{6}$/, { message: 'Code must be 6 digits' })
   code?: string;
+
+  /** Instead of `password`, for an account without one. */
+  @GoogleCode()
+  googleCode?: string;
 }
 
 export class ConfirmTwoFactorDto {
@@ -65,9 +97,15 @@ export class ConfirmTwoFactorDto {
 }
 
 export class DeactivateDto {
+  /** Required when the account has a password. */
+  @IsOptional()
   @IsString()
   @MinLength(1)
-  password: string;
+  password?: string;
+
+  /** Instead of `password`, for an account without one. */
+  @GoogleCode()
+  googleCode?: string;
 }
 
 export interface TwoFactorSetupResponse {

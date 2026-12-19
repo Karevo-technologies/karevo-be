@@ -1,10 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
-
-export interface SendPasswordResetOptions {
-  to: string;
-  name: string;
-  token: string;
-}
+import { HttpStatus, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { AppException } from '../common/errors/app.exception';
+import { ErrorCode } from '../common/errors/error-codes';
+import { Env } from '../config/env';
+import * as mails from './templates';
+import { OutgoingMail, PasswordChange } from './templates';
 
 export interface SendOrgInviteOptions {
   to: string;
@@ -13,17 +13,118 @@ export interface SendOrgInviteOptions {
   inviteUrl: string;
 }
 
-@Injectable()
-export class MailService {
-  private readonly logger = new Logger(MailService.name);
+const RESEND_URL = 'https://api.resend.com/emails';
+const SEND_TIMEOUT_MS = 10_000;
 
-  async sendPasswordResetLink(opts: SendPasswordResetOptions): Promise<void> {
-    // Never log the token: anyone with log access could reset the account.
-    this.logger.log(`Password reset email queued for ${opts.to}`);
+/**
+ * Every email Karevo sends (docs/DECISIONS.md, D-33).
+ *
+ * MAIL_TRANSPORT=resend sends through the Resend API. MAIL_TRANSPORT=console,
+ * for development, writes each email to the log instead, codes and links
+ * included; production refuses to start with it (config/env.ts). Outside
+ * console mode nothing here logs a code, a link or an address.
+ */
+@Injectable()
+export class MailService implements OnModuleInit {
+  private readonly logger = new Logger(MailService.name);
+  private readonly transport: Env['MAIL_TRANSPORT'];
+  private readonly apiKey?: string;
+  private readonly from?: string;
+  private readonly replyTo?: string;
+  private readonly appUrl: string;
+
+  constructor(config: ConfigService<Env, true>) {
+    this.transport = config.get('MAIL_TRANSPORT', { infer: true });
+    this.apiKey = config.get('RESEND_API_KEY', { infer: true });
+    this.from = config.get('MAIL_FROM', { infer: true });
+    this.replyTo = config.get('MAIL_REPLY_TO', { infer: true });
+    this.appUrl = config.get('USER_DASHBOARD_URL', { infer: true }).replace(/\/+$/, '');
   }
 
-  async sendOrgInvite(opts: SendOrgInviteOptions): Promise<void> {
-    // The URL carries the invite token, so it is never logged.
-    this.logger.log(`Organisation invite email queued for ${opts.to} (${opts.orgName})`);
+  onModuleInit() {
+    if (this.transport === 'console') {
+      this.logger.warn('MAIL_TRANSPORT=console: emails are written to this log, codes and links included. Development only.');
+    }
+  }
+
+  sendSignupCode(to: string, code: string, minutes: number) {
+    return this.send(mails.signupCode(to, code, minutes));
+  }
+
+  sendSigninCode(to: string, name: string, code: string, minutes: number) {
+    return this.send(mails.signinCode(to, name, code, minutes, this.link('/forgot-password')));
+  }
+
+  /** Someone tried to sign up with an address that already has an account. */
+  sendAccountExists(to: string, name: string) {
+    return this.send(mails.accountExists(to, name, this.link('/login'), this.link('/forgot-password')));
+  }
+
+  /** `setPassword`: the account was made with Google and has no password yet. */
+  sendPasswordReset(to: string, name: string, token: string, minutes: number, setPassword: boolean) {
+    // After "#": browsers never send that part to a server, so the token stays out of access logs and Referer headers.
+    const url = this.link(`/reset-password#token=${encodeURIComponent(token)}`);
+    return this.send(mails.passwordReset(to, name, url, minutes, setPassword));
+  }
+
+  sendPasswordChanged(to: string, name: string, how: PasswordChange) {
+    return this.send(mails.passwordChanged(to, name, how, this.link('/forgot-password')));
+  }
+
+  sendOrgInvite(opts: SendOrgInviteOptions) {
+    return this.send(mails.orgInvite(opts.to, opts.name, opts.orgName, opts.inviteUrl));
+  }
+
+  /**
+   * Runs `send` without the caller waiting for it or failing with it; a failure
+   * is logged. For responses that must not depend on the email (so their timing
+   * can't reveal whether an account exists) and for courtesy notices.
+   */
+  sendInBackground(what: string, send: () => Promise<unknown>): void {
+    Promise.resolve()
+      .then(send)
+      .catch((err: unknown) => {
+        // A failed send was logged already in send().
+        if (!(err instanceof AppException)) this.logger.error(`Could not send the ${what} email: ${(err as Error).message}`);
+      });
+  }
+
+  private link(path: string): string {
+    return `${this.appUrl}${path}`;
+  }
+
+  private async send(mail: OutgoingMail): Promise<void> {
+    if (this.transport === 'console') {
+      this.logger.log(`Email not sent (MAIL_TRANSPORT=console)\nTo: ${mail.to}\nSubject: ${mail.subject}\n\n${mail.text}\n`);
+      return;
+    }
+
+    try {
+      const res = await fetch(RESEND_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json', 'User-Agent': 'karevo-be' },
+        body: JSON.stringify({
+          from: this.from,
+          to: [mail.to],
+          subject: mail.subject,
+          text: mail.text,
+          html: mail.html,
+          ...(this.replyTo && { reply_to: this.replyTo }),
+        }),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        // Resend's error names the problem (bad key, unverified domain); it never repeats the email itself.
+        const detail = (await res.text().catch(() => '')).slice(0, 300);
+        throw new Error(`Resend answered HTTP ${res.status} ${detail}`);
+      }
+    } catch (err) {
+      this.logger.error(`Email "${mail.subject}" not sent: ${(err as Error).message}`);
+      throw new AppException(
+        HttpStatus.SERVICE_UNAVAILABLE,
+        ErrorCode.EMAIL_NOT_SENT,
+        "We couldn't send the email just now. Please try again in a minute.",
+      );
+    }
   }
 }
