@@ -90,6 +90,16 @@ Registration creates a `LinkedId` of type `nin`, and the NIN verification job ke
 
 The QR flow needs somewhere to store an organisation's request between `POST /scan/resolve` and `POST /scan/:requestId/confirm`, so a `ScanRequest` table was added. The QR payload format is still an open question (see the sharing README).
 
+### D-35 · Karevo IDs have 12 digits · Proposed
+
+The spec's example ID, `KV-2847-9931`, has 8 random digits. The team asked for four more, so IDs now look like `KV-2847-9931-4410`.
+
+- That makes a trillion possible IDs instead of 100 million, so an ID is far harder to guess, or to hit by mistyping someone else's. An ID only finds a patient: organisations still need a consent or a visit to see anything (D-28).
+- `CryptoService.karevoId()` draws each block with `crypto.randomInt`. `AuthService.uniqueKarevoId` draws again if the ID is taken, and the unique index rejects a duplicate.
+- The migration `20261220120000_longer_karevo_ids` adds a fourth random block to every existing ID and keeps its first 8 digits, so IDs stay unique. Anyone who wrote down their old ID finds the new one on their ID card.
+- The API (`KAREVO_ID_REGEX`) and the search boxes in the organisation and admin dashboards all check the format. Deploy them together: until the dashboards are updated, their search boxes refuse the new IDs.
+- Activity entries written before the change keep the 8-digit ID they were written with.
+
 ## Sessions and security
 
 ### D-09 · Throttling instead of account lockout · Proposed

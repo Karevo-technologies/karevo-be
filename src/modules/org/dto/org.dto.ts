@@ -27,7 +27,9 @@ import { CursorQueryDto } from '../../../common/pagination/pagination';
 import { CONSENT_DAYS, PASSWORD_MESSAGE, PASSWORD_MIN } from '../../../common/validation/rules';
 import { NormalizeEmail, Trim } from '../../../common/validation/transforms';
 
-export const KAREVO_ID_REGEX = /^KV-\d{4}-\d{4}$/;
+/** A Karevo ID: KV- and three blocks of four random digits (docs/DECISIONS.md, D-35). */
+export const KAREVO_ID_REGEX = /^KV-\d{4}-\d{4}-\d{4}$/;
+export const KAREVO_ID_MESSAGE = 'Enter a Karevo ID like KV-1234-5678-9012';
 
 /** Categories a record can be filed under (`full` is a consent scope, not a record category). */
 export const RECORD_CATEGORIES = Object.values(ShareCategory).filter((c) => c !== 'full' && c !== 'id');
@@ -90,9 +92,9 @@ export class InviteMemberDto {
 // ---------- patients, consent requests, records, visits ----------
 
 export class CreateConsentRequestDto {
-  /** Patient's Karevo ID, e.g. KV-2847-9931 */
+  /** Patient's Karevo ID, e.g. KV-2847-9931-4410 */
   @Trim()
-  @Matches(KAREVO_ID_REGEX, { message: 'Enter a Karevo ID like KV-1234-5678' })
+  @Matches(KAREVO_ID_REGEX, { message: KAREVO_ID_MESSAGE })
   karevoId: string;
 
   @IsArray()

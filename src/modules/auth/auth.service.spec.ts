@@ -28,7 +28,7 @@ async function setup(userOverrides: Record<string, unknown> = {}) {
   );
   const user = {
     id: '6f7c1d1e-0000-4000-8000-000000000001',
-    karevoId: 'KV-0000-0001',
+    karevoId: 'KV-0000-0000-0001',
     name: 'Ada',
     email: valid.email,
     passwordHash: await crypto.hashSecret(valid.password),

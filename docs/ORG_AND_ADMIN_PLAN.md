@@ -22,7 +22,7 @@ It's based on reading both frontends' screens, contexts and mock data, and `kare
 
 These come from conflicts between the three frontends and the existing backend. Q1, Q2, Q3 and Q5 were decided on Nov 7, 2026. Q4, Q6 and Q7 go ahead as proposed unless someone objects in review.
 
-### Q1 · What a patient ID looks like · **Decided: `KV-XXXX-XXXX`**
+### Q1 · What a patient ID looks like · **Decided: `KV-XXXX-XXXX-XXXX`**
 
 - The organisation app uses `KID-20260001`.
 - The users app and the backend use `KV-2847-9931` (`User.karevoId`).
@@ -30,6 +30,8 @@ These come from conflicts between the three frontends and the existing backend. 
 Organisation staff type this ID to find a patient, so it has to be one format everywhere.
 
 **Proposal:** keep `KV-XXXX-XXXX`. It's random, so IDs can't be guessed in sequence the way `KID-2026000n` can, and it's already live. The organisation app's mocks and placeholder text change to match.
+
+**Update:** at the team's request, IDs later gained a third block of four digits, as in `KV-2847-9931-4410` (DECISIONS.md, D-35).
 
 ### Q2 · Which way the QR code works · **Decided: the organisation scans the patient**
 

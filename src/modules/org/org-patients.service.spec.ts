@@ -15,7 +15,7 @@ const crypto = new CryptoService(
 );
 
 const me: RequestOrgMember = { id: 'member-1', sessionId: 's-1', orgId: 'org-1', role: 'member', orgStatus: 'verified' };
-const patient = { id: 'user-1', karevoId: 'KV-1111-2222', name: 'Ada Obi', deactivatedAt: null };
+const patient = { id: 'user-1', karevoId: 'KV-1111-2222-3333', name: 'Ada Obi', deactivatedAt: null };
 const future = () => new Date(Date.now() + 86_400_000);
 
 function record(id: string, category: string) {
@@ -113,9 +113,17 @@ describe('OrgPatientsService.patientRecords', () => {
   it('refuses without an active consent or visit', async () => {
     const { service, prisma } = setup();
     prisma.consentRequest.findMany.mockResolvedValue([]);
-    const err = await service.patientRecords(me, 'kv-1111-2222').catch((e) => e);
+    const err = await service.patientRecords(me, 'kv-1111-2222-3333').catch((e) => e);
     expect((err as AppException).getStatus()).toBe(403);
     expect(prisma.healthRecord.findMany).not.toHaveBeenCalled();
+  });
+
+  it('turns away an old 8-digit Karevo ID before looking anyone up', async () => {
+    const { service, prisma } = setup();
+    const err = await service.patientRecords(me, 'KV-1111-2222').catch((e) => e);
+    expect((err as AppException).getStatus()).toBe(400);
+    expect((err as AppException).message).toBe('Enter a Karevo ID like KV-1234-5678-9012');
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
   it('gives every record during a visit grant and records the visit as the source', async () => {
@@ -123,7 +131,7 @@ describe('OrgPatientsService.patientRecords', () => {
     prisma.visitGrant.findFirst.mockResolvedValue({ id: 'v-1', expiresAt: future() });
     prisma.healthRecord.findMany.mockResolvedValue([record('r-1', 'blood'), record('r-2', 'vaccines')]);
 
-    const res = await service.patientRecords(me, 'KV-1111-2222');
+    const res = await service.patientRecords(me, 'KV-1111-2222-3333');
 
     expect(res.via).toBe('visit');
     expect(prisma.healthRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: 'user-1' } }));
@@ -150,7 +158,7 @@ describe('OrgPatientsService.redeemVisit', () => {
 
     const res = await service.redeemVisit(me, { code: 'kvv1.abcdefghijkl' });
 
-    expect(res.patient.karevoId).toBe('KV-1111-2222');
+    expect(res.patient.karevoId).toBe('KV-1111-2222-3333');
     const ms = new Date(res.expiresAt).getTime() - Date.now();
     expect(ms).toBeGreaterThan(119 * 60_000);
     expect(ms).toBeLessThanOrEqual(120 * 60_000);

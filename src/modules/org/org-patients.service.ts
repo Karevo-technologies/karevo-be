@@ -8,6 +8,7 @@ import { CryptoService } from '../../crypto/crypto.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateConsentRequestDto,
+  KAREVO_ID_MESSAGE,
   KAREVO_ID_REGEX,
   ListOrgConsentsQueryDto,
   OrgConsentView,
@@ -298,7 +299,7 @@ export class OrgPatientsService {
   private async findPatient(rawKarevoId: string) {
     const karevoId = rawKarevoId.trim().toUpperCase();
     if (!KAREVO_ID_REGEX.test(karevoId)) {
-      throw AppException.validation({ karevoId: 'Enter a Karevo ID like KV-1234-5678' });
+      throw AppException.validation({ karevoId: KAREVO_ID_MESSAGE });
     }
     const patient = await this.prisma.user.findUnique({ where: { karevoId }, select: { ...PATIENT_SELECT, deactivatedAt: true } });
     if (!patient || patient.deactivatedAt) throw AppException.notFound('Patient');

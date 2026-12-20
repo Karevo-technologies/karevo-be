@@ -34,7 +34,7 @@ describe('CryptoService', () => {
   it('issues share codes and Karevo IDs in the documented formats', () => {
     for (let i = 0; i < 50; i++) {
       expect(crypto.shareCode()).toMatch(/^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
-      expect(crypto.karevoId()).toMatch(/^KV-\d{4}-\d{4}$/);
+      expect(crypto.karevoId()).toMatch(/^KV-\d{4}-\d{4}-\d{4}$/);
     }
   });
 

@@ -88,10 +88,10 @@ export class CryptoService {
     return `${pick()}-${pick()}`;
   }
 
-  /** KV-dddd-dddd. Callers retry on the unique-constraint collision. */
+  /** KV-dddd-dddd-dddd: 12 random digits, so IDs are hard to guess (D-35). AuthService.uniqueKarevoId draws again when one is taken. */
   karevoId(): string {
     const block = () => randomInt(0, 10_000).toString().padStart(4, '0');
-    return `KV-${block()}-${block()}`;
+    return `KV-${block()}-${block()}-${block()}`;
   }
 
   static maskNin(last4: string): string {
