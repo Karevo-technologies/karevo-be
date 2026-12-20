@@ -206,6 +206,10 @@ model Organisation {
   status           OrgStatus @default(pending)
   /// Reason for the latest admin status change (rejection, suspension).
   statusReason     String?
+  /// When its documents were sent for review. While set, documents and registered details are locked (D-36).
+  submittedAt      DateTime?
+  /// What Karevo asked the organisation to fix. Shown to its staff, unlike `statusReason`.
+  reviewMessage    String?
   cacNumber        String?
   email            String?
   phone            String?
@@ -220,8 +224,37 @@ model Organisation {
   visitGrants  VisitGrant[]
   activity     OrgActivityEvent[]
   recordAccess RecordAccessEvent[]
+  documents    OrgDocument[]
 
   @@index([status])
+}
+
+enum OrgDocumentType {
+  /// CAC certificate, or the gazette or ministry letter of a public institution.
+  registration
+  /// Operating licence from the regulator.
+  licence
+  /// Government ID of the authorised person.
+  representative_id
+}
+
+/// Proof an organisation uploads so Karevo can verify it. One file per type; a new upload replaces the old.
+model OrgDocument {
+  id           String          @id @default(uuid()) @db.Uuid
+  orgId        String          @db.Uuid
+  org          Organisation    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  type         OrgDocumentType
+  fileName     String
+  /// Read from the file's contents, not from the uploader.
+  mimeType     String
+  size         Int
+  /// AES-256-GCM: iv | tag | ciphertext.
+  dataEnc      Bytes
+  uploadedById String?         @db.Uuid
+  uploadedBy   OrgMember?      @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  uploadedAt   DateTime        @default(now())
+
+  @@unique([orgId, type])
 }
 
 /// Organisation staff. Invite-only: created `invited`, active once the invite is accepted.
@@ -247,6 +280,7 @@ model OrgMember {
   visitGrants     VisitGrant[]
   recordAccess    RecordAccessEvent[]
   activity        OrgActivityEvent[]
+  documents       OrgDocument[]
 
   @@index([orgId, status])
 }
@@ -557,6 +591,8 @@ enum EmailCodePurpose {
   signup
   /// An account made before email codes, confirming its address at sign-in.
   signin
+  /// Before an organisation account exists (POST /org/auth/register/start).
+  org_signup
 }
 
 /// A 6-digit code emailed to prove someone can read that inbox (docs/DECISIONS.md, D-32).

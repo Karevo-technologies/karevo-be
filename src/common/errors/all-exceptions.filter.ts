@@ -21,6 +21,7 @@ const STATUS_CODES: Partial<Record<number, ErrorCode>> = {
   403: ErrorCode.FORBIDDEN,
   404: ErrorCode.NOT_FOUND,
   409: ErrorCode.CONFLICT,
+  413: ErrorCode.VALIDATION_FAILED,
   423: ErrorCode.ACCOUNT_LOCKED,
   429: ErrorCode.RATE_LIMITED,
   501: ErrorCode.NOT_IMPLEMENTED,

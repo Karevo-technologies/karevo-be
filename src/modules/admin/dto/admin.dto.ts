@@ -19,6 +19,7 @@ import { AccessVia, AdminRole, AdminStatus, ConsentStatus, NinStatus, OrgKind, O
 import { CursorQueryDto } from '../../../common/pagination/pagination';
 import { NormalizeEmail, Trim } from '../../../common/validation/transforms';
 import { KAREVO_ID_MESSAGE, KAREVO_ID_REGEX } from '../../org/dto/org.dto';
+import { OrgDocumentView } from '../../org/dto/org.dto';
 import { REASON_CODES, ReasonCode } from '../admin-context';
 
 // ---------- auth ----------
@@ -106,8 +107,21 @@ export class InviteOrgAdminDto extends ReasonDto {
 
 export class ListOrgsQueryDto extends CursorQueryDto {
   @IsOptional() @IsEnum(OrgStatus) status?: OrgStatus;
+  /** With `pending`: `true` for those ready to review, `false` for those still gathering documents */
+  @IsOptional() @IsIn(['true', 'false']) submitted?: 'true' | 'false';
   /** Name contains */
   @IsOptional() @Trim() @IsString() @MaxLength(100) q?: string;
+}
+
+/** Sends an organisation back to fix its documents. `message` is emailed and shown to it. */
+export class RequestOrgChangesDto {
+  @IsIn(REASON_CODES)
+  reasonCode: ReasonCode;
+
+  @Trim()
+  @IsString()
+  @Length(10, 1000, { message: 'Tell the organisation what to fix (at least 10 characters)' })
+  message: string;
 }
 
 export const ORG_TRANSITIONS = ['approve', 'reject', 'suspend', 'reinstate'] as const;
@@ -124,10 +138,15 @@ export interface AdminOrgView {
   phone: string | null;
   authorisedPerson: string | null;
   memberCount: number;
+  /** When its documents were sent for review; null while it is still gathering them */
+  submittedAt: string | null;
   createdAt: string;
 }
 
 export interface AdminOrgDetailView extends AdminOrgView {
+  documents: OrgDocumentView[];
+  /** What we last asked the organisation to fix */
+  reviewMessage: string | null;
   members: { id: string; name: string; email: string; role: string; status: string; activatedAt: string | null }[];
   stats: { pendingRequests: number; activeConsents: number; recordsIssued: number; recordAccesses30d: number };
 }
@@ -222,6 +241,8 @@ export interface AdminActionView {
 
 export interface OverviewView {
   orgs: Record<OrgStatus, number>;
+  /** Pending organisations that have sent their documents */
+  orgsToReview: number;
   activeOrgMembers: number;
   /** ninPending: NIN given and waiting for an admin; patients without a NIN aren't counted */
   patients: { total: number; ninVerified: number; ninPending: number };

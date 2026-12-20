@@ -107,7 +107,7 @@ The organisation app shows "School", while the backend `OrgKind` allows only `ho
 The admin realm also signs tokens with a **separate secret** (`JWT_ADMIN_SECRET`), as the admin spec requires. Each realm has its own global guard, so a patient token sent to `/org/...` is rejected and vice versa. Wiring tests prove this for every pair.
 
 **Organisation access**
-- Organisation staff accounts are **invite-only**. The login page already says so.
+- Organisation staff accounts are **invite-only**. The login page already says so. (Superseded by D-36: organisations sign up by themselves.)
 - An invite link lets the person set their password and activate.
 - Members only ever see their own organisation's data.
 - A suspended organisation, or a removed member, loses access immediately (the session is checked on every request, as for patients).

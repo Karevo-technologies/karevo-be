@@ -29,6 +29,9 @@ export const SIGNUP_CODES_PER_HOUR = 500;
 /** Time to finish the sign-up form after entering the right code. */
 const SIGNUP_TOKEN_MINUTES = 30;
 
+/** Codes that prove an address before an account exists. Patients' and organisations' sign-ups never share codes. */
+export type SignupPurpose = Extract<EmailCodePurpose, 'signup' | 'org_signup'>;
+
 type Db = PrismaService | Prisma.TransactionClient;
 
 /**
@@ -83,8 +86,8 @@ export class EmailCodeService {
       const lastHour = recent.filter((r) => now.getTime() - r.createdAt.getTime() < HOUR).length;
       if (recent.length >= PER_DAY) throw rateLimited('Too many codes for this email address today. Try again tomorrow.');
       if (lastHour >= PER_HOUR) throw rateLimited('Too many codes for this email address. Try again in an hour.');
-      if (purpose === 'signup') {
-        const everyone = await tx.emailCode.count({ where: { purpose, createdAt: { gt: new Date(now.getTime() - HOUR) } } });
+      if (purpose !== 'signin') {
+        const everyone = await tx.emailCode.count({ where: { purpose: { not: 'signin' }, createdAt: { gt: new Date(now.getTime() - HOUR) } } });
         if (everyone >= SIGNUP_CODES_PER_HOUR) {
           throw rateLimited("We're sending a lot of sign-up codes right now. Please try again in a few minutes.");
         }
@@ -107,9 +110,9 @@ export class EmailCodeService {
   }
 
   /** Checks a sign-up code. The right one returns a one-time token for POST /auth/register. */
-  async confirmSignup(email: string, code: string): Promise<string> {
+  async confirmSignup(email: string, code: string, purpose: SignupPurpose = 'signup'): Promise<string> {
     const token = this.crypto.randomToken();
-    await this.check('signup', email, code, (now) => ({
+    await this.check(purpose, email, code, (now) => ({
       verifiedAt: now,
       tokenHash: this.crypto.sha256(token),
       expiresAt: new Date(now.getTime() + SIGNUP_TOKEN_MINUTES * MINUTE),
@@ -123,24 +126,24 @@ export class EmailCodeService {
   }
 
   /** Throws unless `token` came from confirmSignup for this address and is unspent and in date. Changes nothing. */
-  async assertSignupToken(email: string, token: string): Promise<void> {
+  async assertSignupToken(email: string, token: string, purpose: SignupPurpose = 'signup'): Promise<void> {
     const found = await this.prisma.emailCode.findFirst({
-      where: this.signupTokenWhere(email, token, new Date()),
+      where: this.signupTokenWhere(purpose, email, token, new Date()),
       select: { id: true },
     });
     if (!found) throw signupTokenInvalid();
   }
 
   /** Spends the sign-up token, inside the transaction that creates the account. */
-  async spendSignupToken(tx: Db, email: string, token: string): Promise<void> {
+  async spendSignupToken(tx: Db, email: string, token: string, purpose: SignupPurpose = 'signup'): Promise<void> {
     const now = new Date();
-    const spent = await tx.emailCode.updateMany({ where: this.signupTokenWhere(email, token, now), data: { usedAt: now } });
+    const spent = await tx.emailCode.updateMany({ where: this.signupTokenWhere(purpose, email, token, now), data: { usedAt: now } });
     if (spent.count === 0) throw signupTokenInvalid();
   }
 
-  private signupTokenWhere(email: string, token: string, now: Date): Prisma.EmailCodeWhereInput {
+  private signupTokenWhere(purpose: SignupPurpose, email: string, token: string, now: Date): Prisma.EmailCodeWhereInput {
     return {
-      purpose: 'signup',
+      purpose,
       email,
       tokenHash: this.crypto.sha256(token),
       verifiedAt: { not: null },

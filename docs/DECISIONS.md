@@ -296,7 +296,7 @@ Each read writes one `RecordAccessEvent` per record, plus an entry in both the p
 `Organisation.status` (`pending | verified | rejected | suspended`) replaces the boolean `verified`, and the migration keeps existing verified rows verified.
 
 - Admins move organisations between statuses, and every change needs a reason code. The allowed transitions are in the admin README.
-- Until an organisation is `verified`, its staff can sign in, edit the profile and invite the team, but patient routes return `403 ORG_NOT_VERIFIED`.
+- Until an organisation is `verified`, its staff can sign in and edit the profile, but patient routes return `403 ORG_NOT_VERIFIED`. Since D-36, inviting the team also needs a verified organisation.
 - Rejecting or suspending an organisation revokes every staff session, and the per-request session check refuses it from then on.
 
 ### D-30 · Admin action logging · Proposed
@@ -310,3 +310,21 @@ Some reads are logged as well: looking up a patient (`user.view`) and failed sig
 `GET /api/v1/health` is public and not rate-limited. It returns `200` when the database answers and `503` when it doesn't, so Render restarts or holds traffic.
 
 `npm start` runs `node dist/main`. Running `nest start` in production recompiles TypeScript and ran out of memory on Render. `render.yaml` builds once, runs `prisma migrate deploy` at start, and uses a paid instance, because the free plan sleeps and that stops the scheduled jobs.
+
+### D-36 · Organisations sign up by themselves and upload documents before approval · Decided 2026-12-20
+
+Until now only a Karevo admin could create an organisation. Anyone can now register one at `/org/auth/register`, and nothing about patients opens until Karevo has checked it.
+
+**Sign-up.** The same three steps as patients (D-32), with a separate code purpose (`org_signup`), so a patient code can't create an organisation. Both count towards the same hourly cap on sign-up emails. The person who signs up is the first admin.
+
+**Documents.** `registration` (CAC certificate, or the gazette or ministry letter of a public institution) and `representative_id` (ID of the authorised person) are always required. `licence` is required for hospitals, clinics, labs, pharmacies and insurers.
+
+- Files are PDF, JPG or PNG up to 4 MB. The type is read from the file's contents, not its name.
+- They are encrypted with AES-256-GCM and stored in Postgres. This needs no new service, and three files per organisation is small. Move them to object storage if uploads grow, for example for patient records.
+- Every time an admin opens one, it is written to the admin action log.
+
+**What is reviewed is what is approved.** Submitting locks the documents and the registered details (name, type, CAC number, authorised person). `request-changes` unlocks them. After approval the details stay locked, or a verified clinic could rename itself to a well-known hospital. `approve` is refused without submitted documents, including for organisations Karevo created.
+
+**Invites need a verified organisation.** An invite is an email from Karevo that carries the organisation's name, so an unchecked one could send it under any name.
+
+**Not decided yet:** how long to keep the documents of rejected or abandoned organisations.

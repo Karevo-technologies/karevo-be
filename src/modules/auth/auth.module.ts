@@ -34,6 +34,7 @@ import { SessionService } from './session.service';
   ],
   // SettingsModule uses SessionService for the Devices endpoints; AccountModule uses PasswordPolicyService,
   // and GoogleIdentityService to confirm sensitive changes on accounts made with Google.
-  exports: [SessionService, PasswordPolicyService, GoogleIdentityService, JwtModule],
+  // OrgModule uses EmailCodeService for organisation sign-up.
+  exports: [SessionService, PasswordPolicyService, GoogleIdentityService, EmailCodeService, JwtModule],
 })
 export class AuthModule {}

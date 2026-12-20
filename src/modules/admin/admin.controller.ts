@@ -1,7 +1,23 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseEnumPipe,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+  Req,
+  Res,
+  StreamableFile,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { OrgDocumentType } from '@prisma/client';
 import { Request, Response } from 'express';
 import { Public } from '../../common/auth/decorators';
 import { UseRealm } from '../../common/auth/realm';
@@ -50,6 +66,7 @@ import {
   NinDecisionDto,
   OverviewView,
   ReasonDto,
+  RequestOrgChangesDto,
   RecordAccessQueryDto,
   RecordAccessView,
 } from './dto/admin.dto';
@@ -236,6 +253,30 @@ export class AdminController {
   @AdminRoles('super_admin', 'ops_support')
   approve(@CurrentAdmin() admin: RequestAdmin, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReasonDto): Promise<AdminOrgView> {
     return this.orgs.transition(admin, id, 'approve', dto);
+  }
+
+  @Post('orgs/:id/request-changes')
+  @HttpCode(HttpStatus.OK)
+  @AdminRoles('super_admin', 'ops_support')
+  requestOrgChanges(
+    @CurrentAdmin() admin: RequestAdmin,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RequestOrgChangesDto,
+  ): Promise<AdminOrgView> {
+    return this.orgs.requestChanges(admin, id, dto);
+  }
+
+  @Get('orgs/:id/documents/:type')
+  @AdminRoles('super_admin', 'ops_support')
+  async orgDocument(
+    @CurrentAdmin() admin: RequestAdmin,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('type', new ParseEnumPipe(OrgDocumentType)) type: OrgDocumentType,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const { mimeType, data } = await this.orgs.document(admin, id, type);
+    res.setHeader('Cache-Control', 'no-store');
+    return new StreamableFile(data, { type: mimeType, disposition: 'attachment' });
   }
 
   @Post('orgs/:id/reject')

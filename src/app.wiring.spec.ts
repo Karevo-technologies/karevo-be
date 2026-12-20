@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { LIMITS } from './common/throttle/limits';
+import { MAX_DOCUMENT_BYTES } from './modules/org/org-documents';
 import { setTestEnv } from './test-env';
 
 setTestEnv();
@@ -209,6 +210,48 @@ describe('App wiring', () => {
       const res = await http().get('/api/v1/org/patients/KV-1111-2222-3333').set(bearer(orgToken));
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe('ORG_NOT_VERIFIED');
+    });
+
+    it('blocks team invites until Karevo approves the organisation', async () => {
+      orgStatus = 'pending';
+      const res = await http()
+        .post('/api/v1/org/members')
+        .set(bearer(orgToken))
+        .send({ name: 'New Person', email: 'new@org.ng', role: 'member' });
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('ORG_NOT_VERIFIED');
+    });
+
+    it('checks the details of an organisation sign-up', async () => {
+      const res = await http()
+        .post('/api/v1/org/auth/register')
+        .send({ email: 'a@org.ng', signupToken: 'x'.repeat(43), password: 'short', name: 'Ada Obi', orgName: 'L', kind: 'spaceship', phone: 'x' });
+      expect(res.status).toBe(400);
+      expect(Object.keys(res.body.error.fields).sort()).toEqual(['kind', 'orgName', 'password', 'phone']);
+    });
+
+    it('takes documents from organisation admins only, up to the size limit', async () => {
+      orgStatus = 'pending';
+      const upload = (type: string, size: number) =>
+        http()
+          .put(`/api/v1/org/verification/documents/${type}`)
+          .set(bearer(orgToken))
+          .attach('file', Buffer.alloc(size, '%PDF-'), 'cac.pdf');
+
+      expect((await upload('passport', 10)).status).toBe(400);
+      const big = await upload('licence', MAX_DOCUMENT_BYTES + 1);
+      expect(big.status).toBe(413);
+      expect(big.body.error.code).toBe('VALIDATION_FAILED');
+      orgRole = 'member';
+      expect((await upload('licence', 10)).status).toBe(403);
+    });
+
+    it('keeps organisation documents from admins who do not review them', async () => {
+      adminRole = 'analyst';
+      const res = await http()
+        .get('/api/v1/admin/orgs/6f7c1d1e-0000-4000-8000-0000000000d1/documents/licence')
+        .set(bearer(adminToken));
+      expect(res.status).toBe(403);
     });
 
     it('requires a reason code on admin actions', async () => {

@@ -7,6 +7,7 @@ import { OrgController, OrgPatientsController } from './org.controller';
 import { OrgInvitesService } from './org-invites.service';
 import { OrgPatientsService } from './org-patients.service';
 import { OrgService } from './org.service';
+import { OrgVerificationService } from './org-verification.service';
 import { OrgSessionService } from './org-session.service';
 
 /** The organisation dashboard's API under /api/v1/org (karevo-doctors-dashboard). */
@@ -18,6 +19,7 @@ import { OrgSessionService } from './org-session.service';
     OrgPatientsService,
     OrgSessionService,
     OrgInvitesService,
+    OrgVerificationService,
     { provide: APP_GUARD, useClass: OrgAuthGuard },
   ],
   // The admin module invites an organisation's first admin and revokes sessions on suspension.

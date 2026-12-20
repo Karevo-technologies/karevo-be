@@ -21,6 +21,8 @@ export const LIMITS = {
   accountSecurity: { default: { limit: 10, ttl: 15 * MINUTE } },
   /** Organisation patient lookups and visit QR redemption: slows enumeration of Karevo IDs. */
   patientLookup: { default: { limit: 60, ttl: 15 * MINUTE } },
+  /** Verification documents: each upload is read into memory and encrypted. */
+  orgDocument: { default: { limit: 30, ttl: 15 * MINUTE } },
   /** Admin audit searches (admin spec §6: monitor bulk searching). */
   adminAudit: { default: { limit: 60, ttl: 15 * MINUTE } },
   shareTokenCreate: { default: { limit: 20, ttl: 60 * MINUTE } },

@@ -192,6 +192,66 @@ export function passwordChanged(to: string, name: string, how: PasswordChange, f
   };
 }
 
+/** An organisation sign-up with an address that already belongs to someone's organisation account. */
+export function orgAccountExists(to: string, name: string, signInUrl: string): OutgoingMail {
+  const intro =
+    'Someone, hopefully you, tried to register an organisation on Karevo with this email address. It already belongs to an organisation account, so nothing new was created.';
+  const help =
+    'If you were invited to a team and have not joined yet, open the link in your invite email. To register a different organisation, use another work email.';
+  const ignore = "If this wasn't you, ignore this email. Nothing has changed.";
+  return {
+    to,
+    subject: 'You already have a Karevo organisation account',
+    text: [greeting(name), '', intro, '', `Sign in: ${signInUrl}`, '', help, '', ignore].join('\n'),
+    html: layout(
+      'This email already has an organisation account',
+      p(esc(greeting(name))) + p(intro) + button(signInUrl, 'Sign in') + p(help) + small(ignore),
+    ),
+  };
+}
+
+export type OrgReviewOutcome = 'approved' | 'changes' | 'rejected';
+
+/** Tells an organisation's admins what Karevo decided. `message` is what the reviewer wrote for them. */
+export function orgReview(to: string, name: string, orgName: string, outcome: OrgReviewOutcome, url: string, message?: string): OutgoingMail {
+  const org = oneLine(orgName, 120);
+  const { subject, intro, action } = {
+    approved: {
+      subject: `${org} is verified on Karevo`,
+      intro: `We checked your documents and ${org} is now verified. You can invite your team, check patients in and request records.`,
+      action: 'Open your dashboard',
+    },
+    changes: {
+      subject: `${org}: we need something from you`,
+      intro: `We looked at the documents for ${org} and need a change before we can verify it. Sign in, update it and submit again.`,
+      action: 'Update your documents',
+    },
+    rejected: {
+      subject: `${org} was not verified on Karevo`,
+      intro: `We could not verify ${org}, so its staff can't sign in. If you think this is a mistake, contact Karevo.`,
+      action: null,
+    },
+  }[outcome];
+  return {
+    to,
+    subject,
+    text: [
+      greeting(name),
+      '',
+      intro,
+      ...(message ? ['', 'From our team:', message] : []),
+      ...(action ? ['', `${action}: ${url}`] : []),
+    ].join('\n'),
+    html: layout(
+      subject,
+      p(esc(greeting(name))) +
+        p(esc(intro)) +
+        (message ? p(`<strong>From our team:</strong><br>${esc(message).replace(/\n/g, '<br>')}`) : '') +
+        (action ? button(url, action) : ''),
+    ),
+  };
+}
+
 export function orgInvite(to: string, name: string, orgName: string, inviteUrl: string): OutgoingMail {
   const org = oneLine(orgName, 120);
   const intro = `${org} has added you to its team on Karevo. Accept the invite to choose your password and sign in.`;
