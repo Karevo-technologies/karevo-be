@@ -4,7 +4,7 @@ import { AppException } from '../common/errors/app.exception';
 import { ErrorCode } from '../common/errors/error-codes';
 import { Env } from '../config/env';
 import * as mails from './templates';
-import { OutgoingMail, PasswordChange } from './templates';
+import { OrgReviewOutcome, OutgoingMail, PasswordChange } from './templates';
 
 export interface SendOrgInviteOptions {
   to: string;
@@ -32,6 +32,7 @@ export class MailService implements OnModuleInit {
   private readonly from?: string;
   private readonly replyTo?: string;
   private readonly appUrl: string;
+  private readonly orgUrl: string;
 
   constructor(config: ConfigService<Env, true>) {
     this.transport = config.get('MAIL_TRANSPORT', { infer: true });
@@ -39,6 +40,7 @@ export class MailService implements OnModuleInit {
     this.from = config.get('MAIL_FROM', { infer: true });
     this.replyTo = config.get('MAIL_REPLY_TO', { infer: true });
     this.appUrl = config.get('USER_DASHBOARD_URL', { infer: true }).replace(/\/+$/, '');
+    this.orgUrl = config.get('ORG_DASHBOARD_URL', { infer: true }).replace(/\/+$/, '');
   }
 
   onModuleInit() {
@@ -73,6 +75,15 @@ export class MailService implements OnModuleInit {
 
   sendOrgInvite(opts: SendOrgInviteOptions) {
     return this.send(mails.orgInvite(opts.to, opts.name, opts.orgName, opts.inviteUrl));
+  }
+
+  /** Someone tried to register an organisation with an address that already has an organisation account. */
+  sendOrgAccountExists(to: string, name: string) {
+    return this.send(mails.orgAccountExists(to, name, `${this.orgUrl}/auth/login`));
+  }
+
+  sendOrgReview(to: string, name: string, orgName: string, outcome: OrgReviewOutcome, message?: string) {
+    return this.send(mails.orgReview(to, name, orgName, outcome, `${this.orgUrl}/auth/login`, message));
   }
 
   /**

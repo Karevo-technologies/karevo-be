@@ -19,6 +19,9 @@ import { OrgInvitesService } from './org-invites.service';
 import { toMemberView, toOrgProfileView } from './org.presenters';
 import { OrgSessionService } from './org-session.service';
 
+/** What Karevo checks against the documents. Locked after that, or a verified organisation could take another's name (D-36). */
+const REGISTERED_DETAILS = ['name', 'kind', 'cacNumber', 'authorisedPerson'] as const;
+
 /** The organisation's own account: profile, team, summary and activity. */
 @Injectable()
 export class OrgService {
@@ -43,7 +46,18 @@ export class OrgService {
 
   async updateProfile(me: RequestOrgMember, dto: UpdateOrgProfileDto): Promise<OrgProfileView> {
     const org = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.organisation.update({ where: { id: me.orgId }, data: { ...dto } });
+      const current = await tx.organisation.findUniqueOrThrow({ where: { id: me.orgId } });
+      const changed = REGISTERED_DETAILS.some((k) => dto[k] !== undefined && dto[k] !== current[k]);
+      if (changed && (current.status !== 'pending' || current.submittedAt)) {
+        throw AppException.conflict(
+          "Your organisation's name, type, CAC number and authorised person are locked once Karevo starts checking them. Contact Karevo to change them.",
+        );
+      }
+      const updated = await tx.organisation.update({
+        // Registered details change only if no review started since they were read.
+        where: changed ? { id: me.orgId, status: 'pending', submittedAt: null } : { id: me.orgId },
+        data: { ...dto },
+      });
       await this.activity.recordOrg(me.orgId, me.id, 'Profile Updated', 'Organisation details were updated', 'info', tx);
       return updated;
     });

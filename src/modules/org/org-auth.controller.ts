@@ -17,7 +17,15 @@ import {
 import { LIMITS } from '../../common/throttle/limits';
 import { Env } from '../../config/env';
 import { clientContext } from '../auth/device';
-import { AcceptInviteDto, OrgAuthResponse, OrgLoginDto } from './dto/org.dto';
+import {
+  AcceptInviteDto,
+  ConfirmOrgSignupDto,
+  OrgAuthResponse,
+  OrgLoginDto,
+  OrgSignupTokenResponse,
+  RegisterOrgDto,
+  StartOrgSignupDto,
+} from './dto/org.dto';
 import { ORG_SESSION } from './org-context';
 import { OrgAuthService } from './org-auth.service';
 
@@ -35,6 +43,33 @@ export class OrgAuthController {
   ) {
     this.cookieSecure = config.get('COOKIE_SECURE', { infer: true });
     this.allowedOrigins = config.get('CORS_ORIGINS', { infer: true });
+  }
+
+  /** Always 202 with no body, whether or not the address is in use (D-32, D-36). */
+  @Post('register/start')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Throttle(LIMITS.emailCode)
+  startSignup(@Body() dto: StartOrgSignupDto): Promise<void> {
+    return this.auth.startSignup(dto);
+  }
+
+  @Post('register/verify')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(LIMITS.emailCodeCheck)
+  confirmSignup(@Body() dto: ConfirmOrgSignupDto): Promise<OrgSignupTokenResponse> {
+    return this.auth.confirmSignup(dto);
+  }
+
+  @Post('register')
+  @Throttle(LIMITS.register)
+  async register(
+    @Body() dto: RegisterOrgDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<OrgAuthResponse> {
+    const { body, refreshToken } = await this.auth.register(dto, clientContext(req));
+    setRealmCookie(res, ORG_COOKIE, refreshToken, this.cookieSecure, ORG_SESSION.refreshTtlMs);
+    return body;
   }
 
   @Post('invite/accept')

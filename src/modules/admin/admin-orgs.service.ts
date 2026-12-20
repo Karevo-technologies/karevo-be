@@ -1,9 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import { Organisation, OrgStatus, Prisma } from '@prisma/client';
+import { Organisation, OrgDocumentType, OrgStatus, Prisma } from '@prisma/client';
 import { ActivityService } from '../../activity/activity.service';
 import { AppException } from '../../common/errors/app.exception';
 import { Page, pageArgs, toPage } from '../../common/pagination/pagination';
+import { CryptoService } from '../../crypto/crypto.service';
+import { MailService } from '../../mail/mail.service';
+import { OrgReviewOutcome } from '../../mail/templates';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DOCUMENT_META, missingDocuments, toDocumentViews } from '../org/org-documents';
 import { OrgInvitesService } from '../org/org-invites.service';
 import { RequestAdmin } from './admin-context';
 import { AdminAuditService } from './admin-audit.service';
@@ -15,6 +19,7 @@ import {
   ListOrgsQueryDto,
   OrgTransition,
   ReasonDto,
+  RequestOrgChangesDto,
 } from './dto/admin.dto';
 
 /** Which status each transition starts from and moves to. */
@@ -39,6 +44,7 @@ function toAdminOrgView(o: OrgWithCount): AdminOrgView {
     phone: o.phone,
     authorisedPerson: o.authorisedPerson,
     memberCount: o._count.members,
+    submittedAt: o.submittedAt?.toISOString() ?? null,
     createdAt: o.createdAt.toISOString(),
   };
 }
@@ -53,6 +59,8 @@ export class AdminOrgsService {
     private readonly audit: AdminAuditService,
     private readonly invites: OrgInvitesService,
     private readonly activity: ActivityService,
+    private readonly crypto: CryptoService,
+    private readonly mail: MailService,
   ) {}
 
   /** Creates an organisation (status pending) and invites its first admin. */
@@ -85,6 +93,7 @@ export class AdminOrgsService {
   async list(query: ListOrgsQueryDto): Promise<Page<AdminOrgView>> {
     const where: Prisma.OrganisationWhereInput = {
       ...(query.status ? { status: query.status } : {}),
+      ...(query.submitted ? { submittedAt: query.submitted === 'true' ? { not: null } : null } : {}),
       ...(query.q ? { name: { contains: query.q, mode: 'insensitive' } } : {}),
     };
     const rows = await this.prisma.organisation.findMany({
@@ -99,7 +108,11 @@ export class AdminOrgsService {
   async get(id: string): Promise<AdminOrgDetailView> {
     const org = await this.prisma.organisation.findUnique({
       where: { id },
-      include: { ...MEMBER_COUNT, members: { where: { status: { not: 'removed' } }, orderBy: { createdAt: 'asc' } } },
+      include: {
+        ...MEMBER_COUNT,
+        members: { where: { status: { not: 'removed' } }, orderBy: { createdAt: 'asc' } },
+        documents: { select: DOCUMENT_META },
+      },
     });
     if (!org) throw AppException.notFound('Organisation');
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -111,6 +124,8 @@ export class AdminOrgsService {
     ]);
     return {
       ...toAdminOrgView(org),
+      reviewMessage: org.reviewMessage,
+      documents: toDocumentViews(org.kind, org.documents),
       members: org.members.map((m) => ({
         id: m.id,
         name: m.name,
@@ -130,14 +145,18 @@ export class AdminOrgsService {
   async transition(admin: RequestAdmin, id: string, action: OrgTransition, dto: ReasonDto): Promise<AdminOrgView> {
     const rule = TRANSITIONS[action];
     const org = await this.prisma.$transaction(async (tx) => {
-      const current = await tx.organisation.findUnique({ where: { id } });
+      const current = await tx.organisation.findUnique({ where: { id }, include: { documents: { select: { type: true } } } });
       if (!current) throw AppException.notFound('Organisation');
       if (!rule.from.includes(current.status)) {
         throw AppException.conflict(`An organisation that is ${current.status} cannot be ${rule.label}.`);
       }
-      // Conditional on the status just read, so two admins acting at once cannot both apply.
+      // Nobody is approved without documents (D-36). Reinstating a suspended organisation doesn't need them again.
+      if (action === 'approve' && (!current.submittedAt || missingDocuments(current.kind, current.documents).length)) {
+        throw AppException.conflict("This organisation hasn't submitted its documents yet, so it can't be approved.");
+      }
+      // Conditional on the status and submission just read, so two admins acting at once cannot both apply.
       const { count } = await tx.organisation.updateMany({
-        where: { id, status: current.status },
+        where: { id, status: current.status, submittedAt: current.submittedAt },
         data: { status: rule.to, verified: rule.to === 'verified', statusReason: dto.note ?? dto.reasonCode },
       });
       if (count !== 1) throw AppException.conflict('This organisation was changed by someone else. Reload and try again.');
@@ -149,7 +168,67 @@ export class AdminOrgsService {
       await this.activity.recordOrg(id, null, 'Status Changed', `Karevo ${rule.label} this organisation`, 'info', tx);
       return tx.organisation.findUniqueOrThrow({ where: { id }, include: MEMBER_COUNT });
     });
+    if (action === 'approve') this.notifyAdmins(org, 'approved');
+    if (action === 'reject') this.notifyAdmins(org, 'rejected');
     return toAdminOrgView(org);
+  }
+
+  /** Unlocks the documents and tells the organisation what to fix. Also reopens a rejected organisation. */
+  async requestChanges(admin: RequestAdmin, id: string, dto: RequestOrgChangesDto): Promise<AdminOrgView> {
+    const org = await this.prisma.$transaction(async (tx) => {
+      const current = await tx.organisation.findUnique({ where: { id } });
+      if (!current) throw AppException.notFound('Organisation');
+      if (current.status !== 'rejected' && !(current.status === 'pending' && current.submittedAt)) {
+        throw AppException.conflict('You can ask for changes once an organisation has submitted its documents.');
+      }
+      const { count } = await tx.organisation.updateMany({
+        where: { id, status: current.status, submittedAt: current.submittedAt },
+        data: { status: 'pending', submittedAt: null, reviewMessage: dto.message, statusReason: dto.reasonCode },
+      });
+      if (count !== 1) throw AppException.conflict('This organisation was changed by someone else. Reload and try again.');
+      await this.audit.log(
+        admin.id,
+        {
+          action: 'org.request_changes',
+          targetType: 'organisation',
+          targetId: id,
+          reasonCode: dto.reasonCode,
+          note: dto.message,
+          metadata: { from: current.status, to: 'pending' },
+        },
+        tx,
+      );
+      await this.activity.recordOrg(id, null, 'Changes Requested', 'Karevo asked for a change to your documents', 'pending', tx);
+      return tx.organisation.findUniqueOrThrow({ where: { id }, include: MEMBER_COUNT });
+    });
+    this.notifyAdmins(org, 'changes', dto.message);
+    return toAdminOrgView(org);
+  }
+
+  /** One uploaded document, decrypted. Every view is logged, because it can hold someone's ID. */
+  async document(admin: RequestAdmin, id: string, type: OrgDocumentType): Promise<{ mimeType: string; data: Buffer }> {
+    const doc = await this.prisma.orgDocument.findUnique({ where: { orgId_type: { orgId: id, type } } });
+    if (!doc) throw AppException.notFound('Document');
+    const data = this.crypto.decryptBytes(doc.dataEnc);
+    await this.audit.log(admin.id, {
+      action: 'org.document_view',
+      targetType: 'organisation',
+      targetId: id,
+      reasonCode: 'compliance_review',
+      metadata: { type, uploadedAt: doc.uploadedAt.toISOString() },
+    });
+    return { mimeType: doc.mimeType, data };
+  }
+
+  /** Emails the organisation's admins once a decision is saved. A failed email doesn't undo the decision. */
+  private notifyAdmins(org: { id: string; name: string }, outcome: OrgReviewOutcome, message?: string) {
+    this.mail.sendInBackground('organisation review', async () => {
+      const admins = await this.prisma.orgMember.findMany({
+        where: { orgId: org.id, role: 'admin', status: 'active' },
+        select: { email: true, name: true },
+      });
+      await Promise.all(admins.map((a) => this.mail.sendOrgReview(a.email, a.name, org.name, outcome, message)));
+    });
   }
 
   /** Invites another admin for an organisation, e.g. when its only admin has left. */

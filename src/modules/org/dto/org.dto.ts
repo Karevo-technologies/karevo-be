@@ -17,6 +17,7 @@ import {
 } from 'class-validator';
 import {
   ConsentStatus,
+  OrgDocumentType,
   OrgKind,
   OrgMemberStatus,
   OrgRole,
@@ -34,6 +35,9 @@ export const KAREVO_ID_MESSAGE = 'Enter a Karevo ID like KV-1234-5678-9012';
 /** Categories a record can be filed under (`full` is a consent scope, not a record category). */
 export const RECORD_CATEGORIES = Object.values(ShareCategory).filter((c) => c !== 'full' && c !== 'id');
 
+const PHONE_REGEX = /^\+?[0-9 ()-]{7,20}$/;
+const PHONE_MESSAGE = 'Enter a valid phone number';
+
 // ---------- auth ----------
 
 export class AcceptInviteDto {
@@ -50,6 +54,53 @@ export class AcceptInviteDto {
   @MinLength(PASSWORD_MIN, { message: PASSWORD_MESSAGE })
   @MaxLength(128)
   password: string;
+}
+
+export class StartOrgSignupDto {
+  @NormalizeEmail()
+  @IsEmail({}, { message: 'Enter a valid email address' })
+  @MaxLength(254)
+  email: string;
+}
+
+export class ConfirmOrgSignupDto extends StartOrgSignupDto {
+  @Trim()
+  @Matches(/^\d{6}$/, { message: 'Enter the 6-digit code from the email' })
+  code: string;
+}
+
+/** Creates the organisation (pending) and its first admin. */
+export class RegisterOrgDto extends StartOrgSignupDto {
+  /** From POST /org/auth/register/verify */
+  @IsString()
+  @Length(20, 200)
+  signupToken: string;
+
+  @IsString()
+  @MinLength(PASSWORD_MIN, { message: PASSWORD_MESSAGE })
+  @MaxLength(128)
+  password: string;
+
+  /** The person signing up */
+  @Trim()
+  @IsString()
+  @Length(2, 100, { message: 'Enter your full name' })
+  name: string;
+
+  @Trim()
+  @IsString()
+  @Length(2, 150, { message: "Enter your organisation's name" })
+  orgName: string;
+
+  @IsEnum(OrgKind, { message: 'Choose the type of organisation' })
+  kind: OrgKind;
+
+  @Trim()
+  @Matches(PHONE_REGEX, { message: PHONE_MESSAGE })
+  phone: string;
+
+  /** Left out by public institutions, which have no CAC number */
+  @IsOptional() @Trim() @IsString() @MaxLength(50) cacNumber?: string;
 }
 
 export class OrgLoginDto {
@@ -70,7 +121,7 @@ export class UpdateOrgProfileDto {
   @IsOptional() @IsEnum(OrgKind) kind?: OrgKind;
   @IsOptional() @Trim() @IsString() @MaxLength(50) cacNumber?: string;
   @IsOptional() @NormalizeEmail() @IsEmail() email?: string;
-  @IsOptional() @Trim() @Matches(/^\+?[0-9 ()-]{7,20}$/, { message: 'Enter a valid phone number' }) phone?: string;
+  @IsOptional() @Trim() @Matches(PHONE_REGEX, { message: PHONE_MESSAGE }) phone?: string;
   @IsOptional() @Trim() @IsString() @Length(2, 100) authorisedPerson?: string;
 }
 
@@ -159,6 +210,26 @@ export interface OrgProfileView {
   phone: string | null;
   authorisedPerson: string | null;
   createdAt: string;
+}
+
+export interface OrgDocumentView {
+  type: OrgDocumentType;
+  /** Needed before this kind of organisation can submit */
+  required: boolean;
+  file: { name: string; mimeType: string; size: number; uploadedAt: string } | null;
+}
+
+export interface OrgVerificationView {
+  status: OrgStatus;
+  /** Set while Karevo is reviewing; the documents can't change */
+  submittedAt: string | null;
+  /** What Karevo asked the organisation to fix */
+  reviewMessage: string | null;
+  documents: OrgDocumentView[];
+}
+
+export interface OrgSignupTokenResponse {
+  signupToken: string;
 }
 
 export interface MemberView {

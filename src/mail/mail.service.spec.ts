@@ -11,6 +11,7 @@ const resendConfig = {
   MAIL_FROM: 'Karevo <no-reply@karevo.app>',
   MAIL_REPLY_TO: 'support@karevo.app',
   USER_DASHBOARD_URL: 'https://dashboard.karevo.app/',
+  ORG_DASHBOARD_URL: 'https://org.karevo.test',
 };
 
 const service = (over: Record<string, unknown> = {}) => new MailService(new ConfigService({ ...resendConfig, ...over }) as never);
@@ -52,6 +53,13 @@ describe('MailService', () => {
     expect(body.html).toContain('482913');
     // Nothing about the email is logged when it is really sent.
     expect(logSpy).not.toHaveBeenCalled();
+  });
+
+  it('escapes what a reviewer and an organisation typed', () => {
+    const mail = mails.orgReview('ada@example.com', 'Ada', '<b>Clinic</b>', 'changes', 'https://org.karevo.test', 'Fix <a href="x">this</a>\nplease');
+    expect(mail.html).not.toMatch(/<b>Clinic|<a href="x">/);
+    expect(mail.html).toContain('please');
+    expect(mail.text).toContain('Fix <a href="x">this</a>\nplease');
   });
 
   it('puts the reset token after "#" so it never reaches a server log', async () => {

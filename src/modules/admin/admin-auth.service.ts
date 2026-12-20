@@ -110,11 +110,12 @@ export class AdminAuthService {
     return { body: { ...tokens, admin: toAdminView(admin) }, refreshToken };
   }
 
-  async refresh(refreshToken: string) {
+  async refresh(refreshToken: string): Promise<{ body: AdminAuthResponse; refreshToken: string }> {
     const { session, refreshToken: next } = await this.sessions.store.rotate(refreshToken);
     await this.sessions.validateForRequest(session.id, session.adminId);
     const tokens = await this.sessions.issueAccessToken(session.adminId, session.id);
-    return { body: tokens, refreshToken: next };
+    // The dashboard restores who is signed in from this after a page reload.
+    return { body: { ...tokens, admin: await this.me(session.adminId) }, refreshToken: next };
   }
 
   async logout(refreshToken: string | undefined) {

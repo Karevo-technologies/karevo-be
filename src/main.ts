@@ -19,7 +19,11 @@ async function bootstrap() {
     SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, doc));
   }
 
-  await app.listen(config.get('PORT', { infer: true }));
+  const server = await app.listen(config.get('PORT', { infer: true }));
+  // Proxies in front of us reuse idle connections. Node closes them after 5 seconds,
+  // and a request sent at that moment fails, so outlast the proxy instead.
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
 }
 
 void bootstrap();

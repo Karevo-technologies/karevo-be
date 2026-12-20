@@ -1,6 +1,24 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseEnumPipe,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { OrgDocumentType } from '@prisma/client';
 import { UseRealm } from '../../common/auth/realm';
 import { CursorQueryDto, Page } from '../../common/pagination/pagination';
 import { LIMITS } from '../../common/throttle/limits';
@@ -15,6 +33,7 @@ import {
   OrgMeView,
   OrgProfileView,
   OrgSummaryView,
+  OrgVerificationView,
   PatientLookupView,
   PatientRecordsView,
   RedeemVisitDto,
@@ -24,15 +43,20 @@ import {
   VisitView,
 } from './dto/org.dto';
 import { CurrentMember, OrgRoles, RequestOrgMember, RequireVerifiedOrg } from './org-context';
+import { MAX_DOCUMENT_BYTES } from './org-documents';
 import { OrgPatientsService } from './org-patients.service';
 import { OrgService } from './org.service';
+import { DocumentFile, OrgVerificationService } from './org-verification.service';
 
 @ApiTags('Org · Account & team')
 @ApiBearerAuth()
 @UseRealm('org')
 @Controller('org')
 export class OrgController {
-  constructor(private readonly org: OrgService) {}
+  constructor(
+    private readonly org: OrgService,
+    private readonly verification: OrgVerificationService,
+  ) {}
 
   @Get('me')
   getMe(@CurrentMember() me: RequestOrgMember): Promise<OrgMeView> {
@@ -60,13 +84,53 @@ export class OrgController {
     return this.org.updateProfile(me, dto);
   }
 
+  // ---------- verification (D-36) ----------
+
+  @Get('verification')
+  getVerification(@CurrentMember() me: RequestOrgMember): Promise<OrgVerificationView> {
+    return this.verification.get(me);
+  }
+
+  /** multipart/form-data with one `file`: PDF, JPG or PNG, up to 4 MB. Replaces the last one of that type. */
+  @Put('verification/documents/:type')
+  @OrgRoles('admin')
+  @Throttle(LIMITS.orgDocument)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 0 } }))
+  uploadDocument(
+    @CurrentMember() me: RequestOrgMember,
+    @Param('type', new ParseEnumPipe(OrgDocumentType)) type: OrgDocumentType,
+    @UploadedFile() file: DocumentFile | undefined,
+  ): Promise<OrgVerificationView> {
+    return this.verification.upload(me, type, file);
+  }
+
+  @Delete('verification/documents/:type')
+  @OrgRoles('admin')
+  removeDocument(
+    @CurrentMember() me: RequestOrgMember,
+    @Param('type', new ParseEnumPipe(OrgDocumentType)) type: OrgDocumentType,
+  ): Promise<OrgVerificationView> {
+    return this.verification.remove(me, type);
+  }
+
+  @Post('verification/submit')
+  @HttpCode(HttpStatus.OK)
+  @OrgRoles('admin')
+  submitVerification(@CurrentMember() me: RequestOrgMember): Promise<OrgVerificationView> {
+    return this.verification.submit(me);
+  }
+
+  // ---------- team ----------
+
   @Get('members')
   listMembers(@CurrentMember() me: RequestOrgMember): Promise<MemberView[]> {
     return this.org.listMembers(me);
   }
 
+  // Invites email people under the organisation's name, so Karevo must have verified it (D-36).
   @Post('members')
   @OrgRoles('admin')
+  @RequireVerifiedOrg()
   inviteMember(@CurrentMember() me: RequestOrgMember, @Body() dto: InviteMemberDto): Promise<InviteResult> {
     return this.org.inviteMember(me, dto);
   }
@@ -74,6 +138,7 @@ export class OrgController {
   @Post('members/:id/invite')
   @HttpCode(HttpStatus.OK)
   @OrgRoles('admin')
+  @RequireVerifiedOrg()
   resendInvite(@CurrentMember() me: RequestOrgMember, @Param('id', ParseUUIDPipe) id: string): Promise<InviteResult> {
     return this.org.resendInvite(me, id);
   }

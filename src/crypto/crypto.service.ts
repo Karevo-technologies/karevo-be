@@ -53,6 +53,21 @@ export class CryptoService {
     ]).toString('utf8');
   }
 
+  /** AES-256-GCM for files. Output: iv | tag | ciphertext. */
+  encryptBytes(plain: Buffer): Buffer<ArrayBuffer> {
+    const iv = randomBytes(IV_BYTES);
+    const cipher = createCipheriv('aes-256-gcm', this.dataKey, iv);
+    const body = Buffer.concat([cipher.update(plain), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), body]);
+  }
+
+  decryptBytes(sealed: Uint8Array): Buffer {
+    const buf = Buffer.from(sealed);
+    const decipher = createDecipheriv('aes-256-gcm', this.dataKey, buf.subarray(0, IV_BYTES));
+    decipher.setAuthTag(buf.subarray(IV_BYTES, IV_BYTES + TAG_BYTES));
+    return Buffer.concat([decipher.update(buf.subarray(IV_BYTES + TAG_BYTES)), decipher.final()]);
+  }
+
   /** Deterministic keyed hash, for equality lookups on encrypted values. */
   blindIndex(value: string): string {
     return createHmac('sha256', this.indexKey).update(value).digest('hex');

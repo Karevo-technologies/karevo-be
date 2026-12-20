@@ -28,8 +28,10 @@ This is the API for the Karevo internal console (`karevo-admin`). Karevo staff u
 | GET | `/admin/me` | all | Signed-in admin |
 | GET | `/admin/overview` | all | KPI cards; aggregates only, cached for 1 minute |
 | POST | `/admin/orgs` | super_admin, ops_support | Create an organisation (`pending`) and invite its first admin; returns `inviteUrl` (D-26) |
-| GET | `/admin/orgs?status=&q=&cursor=` | super_admin, ops_support | Organisation list; `q` matches the name |
-| GET | `/admin/orgs/:id` | super_admin, ops_support | Detail: members and activity counts |
+| GET | `/admin/orgs?status=&submitted=&q=&cursor=` | super_admin, ops_support | Organisation list; `q` matches the name. `status=pending&submitted=true` is the review queue |
+| GET | `/admin/orgs/:id` | super_admin, ops_support | Detail: members, documents and activity counts |
+| GET | `/admin/orgs/:id/documents/:type` | super_admin, ops_support | One uploaded document, as a file. **Logged** as `org.document_view` |
+| POST | `/admin/orgs/:id/request-changes` `{reasonCode, message}` | super_admin, ops_support | Send it back to fix its documents. The organisation sees `message` |
 | POST | `/admin/orgs/:id/approve` \| `reject` \| `suspend` \| `reinstate` `{reasonCode, note?}` | super_admin, ops_support | Verification queue (see below) |
 | POST | `/admin/orgs/:id/admins` `{name, email, reasonCode, note?}` | super_admin, ops_support | Invite another admin for the organisation, e.g. when its only admin has left |
 | GET | `/admin/users/:karevoId` | super_admin, ops_support | Patient account metadata. **Logged** |
@@ -45,11 +47,12 @@ This is the API for the Karevo internal console (`karevo-admin`). Karevo staff u
 | Action | From | To |
 | --- | --- | --- |
 | approve | `pending`, `rejected` | `verified` |
+| request-changes | `pending` with submitted documents, `rejected` | `pending`, documents unlocked |
 | reject | `pending` | `rejected` |
 | suspend | `verified` | `suspended` |
 | reinstate | `suspended` | `verified` |
 
-Any other transition returns `409`. **Reject and suspend also end every staff session at once**, so the organisation loses access on its next request. Until an organisation is `verified`, its staff can sign in and set up their team, but every patient route returns `403 ORG_NOT_VERIFIED` (see the [org module README](../org/README.md)).
+Any other transition returns `409`. **Approving needs submitted documents** (D-36), also for an organisation Karevo created. The organisation's admins are emailed when it is approved, rejected or asked for changes; the reason code and note stay internal. **Reject and suspend also end every staff session at once**, so the organisation loses access on its next request. Until an organisation is `verified`, its staff can sign in and upload documents, but can't invite anyone, and every patient route returns `403 ORG_NOT_VERIFIED` (see the [org module README](../org/README.md)).
 
 ## Rules the code enforces
 

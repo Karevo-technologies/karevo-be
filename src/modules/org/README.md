@@ -4,11 +4,13 @@ This is the API for the organisation dashboard (`karevo-doctors-dashboard`): hos
 
 ## How organisation accounts work
 
-- **Staff accounts are invite-only.** A Karevo admin creates the organisation and invites its first admin. That admin then invites the rest of the team.
+- **An organisation signs up by itself** (D-36). The person who signs up confirms their work email with a code and becomes its first admin. A Karevo admin can also create an organisation and invite its first admin.
+- **It stays `pending` until Karevo checks its documents.** Its admin uploads them and submits; a Karevo admin then approves, asks for changes or rejects.
+- **Everyone else on the team joins by invite**, from an admin of a verified organisation.
 - **Every route except `/org/auth/*` needs an organisation access token** (`typ: org_access`). Patient and admin tokens are refused (`OrgAuthGuard`).
 - **Roles:** `admin` manages the profile and team. `member` does the patient work. Routes marked `@OrgRoles('admin')` return `403` to members.
 - **Organisation status** is set by Karevo admins:
-  - Until the organisation is `verified`, every patient route returns `403 ORG_NOT_VERIFIED`. Staff can still sign in, edit the profile and invite their team.
+  - Until the organisation is `verified`, every patient route returns `403 ORG_NOT_VERIFIED`. Staff can still sign in, edit the profile and upload documents, but not invite their team.
   - A `suspended` or `rejected` organisation loses access immediately. The session check on every request refuses it, and its sessions are revoked as well.
 - **Sessions:** the refresh cookie is `karevo_org_rt`, scoped to `/api/v1/org/auth`. Sessions last 7 days, with a 1-hour idle limit. Rotation and replay detection work the same way as for patients.
 
@@ -16,16 +18,23 @@ This is the API for the organisation dashboard (`karevo-doctors-dashboard`): hos
 
 | Method | Path | Who | Purpose |
 | --- | --- | --- | --- |
+| POST | `/org/auth/register/start` `{email}` | anyone | Email a sign-up code. Always `202` |
+| POST | `/org/auth/register/verify` `{email, code}` | anyone | Check the code; returns `signupToken` |
+| POST | `/org/auth/register` `{signupToken, email, password, name, orgName, kind, phone, cacNumber?}` | anyone | Create the organisation (`pending`) and its first admin; signs in |
 | POST | `/org/auth/invite/accept` `{token, name, password}` | invitee | Set a password and activate; signs in |
 | POST | `/org/auth/login` `{email, password}` | staff | Sign in |
 | POST | `/org/auth/refresh`, `/org/auth/logout` | staff | Refresh cookie |
 | GET | `/org/me` | any | Signed-in member and their organisation |
 | GET | `/org/summary` | any | Home stat cards |
 | GET | `/org/activity?cursor=` | any | Activity page |
-| GET / PATCH | `/org/profile` | GET any, PATCH admin | Organisation details |
+| GET / PATCH | `/org/profile` | GET any, PATCH admin | Organisation details. Name, type, CAC number and authorised person are locked once documents are submitted (`409`) |
+| GET | `/org/verification` | any | Status, documents and what Karevo asked to fix |
+| PUT | `/org/verification/documents/:type` (multipart `file`) | admin | Upload or replace `registration`, `licence` or `representative_id`: PDF, JPG or PNG, up to 4 MB |
+| DELETE | `/org/verification/documents/:type` | admin | Remove a document |
+| POST | `/org/verification/submit` | admin | Send for review; locks the documents |
 | GET | `/org/members` | any | Team list |
-| POST | `/org/members` `{name, email, role}` | admin | Invite; returns `inviteUrl` (D-26) |
-| POST | `/org/members/:id/invite` | admin | New invite link; the old one stops working |
+| POST | `/org/members` `{name, email, role}` | admin of a verified org | Invite; returns `inviteUrl` (D-26) |
+| POST | `/org/members/:id/invite` | admin of a verified org | New invite link; the old one stops working |
 | DELETE | `/org/members/:id` | admin | Remove; ends their sessions. The last admin can't be removed |
 | GET | `/org/patients/:karevoId` | verified org | Name, active consent scopes, visit expiry |
 | GET | `/org/patients/:karevoId/records` | verified org | All records during a visit, otherwise records covered by active consents. **Audited** |
@@ -60,6 +69,6 @@ This is the API for the organisation dashboard (`karevo-doctors-dashboard`): hos
 ## Not built yet
 
 - 2FA for organisation staff (D-25)
-- password reset for staff (an admin can re-invite instead)
-- file uploads
+- password reset for staff: an organisation's only admin is locked out if they forget their password
+- file uploads for patient records
 - doctor credentials

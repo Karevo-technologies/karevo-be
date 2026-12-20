@@ -1,5 +1,7 @@
 import { ActivityService } from '../../activity/activity.service';
 import { AppException } from '../../common/errors/app.exception';
+import { CryptoService } from '../../crypto/crypto.service';
+import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OrgInvitesService } from '../org/org-invites.service';
 import { RequestAdmin } from './admin-context';
@@ -8,8 +10,21 @@ import { AdminOrgsService } from './admin-orgs.service';
 
 const admin: RequestAdmin = { id: 'admin-1', sessionId: 's-1', role: 'ops_support' };
 
-function setup(status: string) {
-  const org = { id: 'org-1', name: 'LUTH', kind: 'hospital', status, createdAt: new Date(), _count: { members: 2 } };
+const SUBMITTED = new Date('2026-12-20T09:00:00Z');
+const DOCUMENTS = [{ type: 'registration' }, { type: 'licence' }, { type: 'representative_id' }];
+
+function setup(status: string, over: Record<string, unknown> = {}) {
+  const org = {
+    id: 'org-1',
+    name: 'LUTH',
+    kind: 'hospital',
+    status,
+    createdAt: new Date(),
+    submittedAt: SUBMITTED,
+    documents: DOCUMENTS,
+    _count: { members: 2 },
+    ...over,
+  };
   const prisma: any = {
     organisation: {
       findUnique: jest.fn(async () => org),
@@ -17,26 +32,32 @@ function setup(status: string) {
       findUniqueOrThrow: jest.fn(async () => org),
     },
     orgSession: { updateMany: jest.fn() },
+    orgMember: { findMany: jest.fn(async () => [{ email: 'ada@luth.ng', name: 'Ada' }]) },
+    orgDocument: { findUnique: jest.fn() },
   };
   prisma.$transaction = jest.fn(async (cb: (tx: unknown) => unknown) => cb(prisma));
   const audit = { log: jest.fn() };
   const activity = { recordOrg: jest.fn() };
+  const crypto = { decryptBytes: jest.fn((b: Buffer) => b) };
+  const mail = { sendOrgReview: jest.fn(), sendInBackground: jest.fn((_: string, send: () => Promise<unknown>) => void send()) };
   const service = new AdminOrgsService(
     prisma as PrismaService,
     audit as unknown as AdminAuditService,
     {} as OrgInvitesService,
     activity as unknown as ActivityService,
+    crypto as unknown as CryptoService,
+    mail as unknown as MailService,
   );
-  return { service, prisma, audit };
+  return { service, prisma, audit, mail };
 }
 
 describe('AdminOrgsService.transition', () => {
   it('approves a pending organisation, sets verified, and logs the reason', async () => {
-    const { service, prisma, audit } = setup('pending');
+    const { service, prisma, audit, mail } = setup('pending');
     await service.transition(admin, 'org-1', 'approve', { reasonCode: 'documents_verified' });
 
     expect(prisma.organisation.updateMany).toHaveBeenCalledWith({
-      where: { id: 'org-1', status: 'pending' },
+      where: { id: 'org-1', status: 'pending', submittedAt: SUBMITTED },
       data: { status: 'verified', verified: true, statusReason: 'documents_verified' },
     });
     expect(audit.log).toHaveBeenCalledWith(
@@ -45,6 +66,19 @@ describe('AdminOrgsService.transition', () => {
       prisma,
     );
     expect(prisma.orgSession.updateMany).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(mail.sendOrgReview).toHaveBeenCalledWith('ada@luth.ng', 'Ada', 'LUTH', 'approved', undefined);
+  });
+
+  it.each([
+    ['nothing was submitted', { submittedAt: null }],
+    ['a required document is missing', { documents: DOCUMENTS.slice(0, 2) }],
+  ])('refuses to approve when %s', async (_, over) => {
+    const { service, prisma, audit } = setup('pending', over);
+    const err = await service.transition(admin, 'org-1', 'approve', { reasonCode: 'documents_verified' }).catch((e) => e);
+    expect((err as AppException).getStatus()).toBe(409);
+    expect(prisma.organisation.updateMany).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
   });
 
   it('ends every staff session when suspending', async () => {
@@ -78,5 +112,44 @@ describe('AdminOrgsService.transition', () => {
     prisma.organisation.updateMany.mockResolvedValue({ count: 0 });
     const err = await service.transition(admin, 'org-1', 'approve', { reasonCode: 'documents_verified' }).catch((e) => e);
     expect((err as AppException).getStatus()).toBe(409);
+  });
+});
+
+describe('AdminOrgsService.requestChanges', () => {
+  const dto = { reasonCode: 'documents_invalid' as never, message: 'The licence is out of date.' };
+
+  it('unlocks the documents and tells the organisation what to fix', async () => {
+    const { service, prisma, audit, mail } = setup('pending');
+    await service.requestChanges(admin, 'org-1', dto);
+    expect(prisma.organisation.updateMany).toHaveBeenCalledWith({
+      where: { id: 'org-1', status: 'pending', submittedAt: SUBMITTED },
+      data: { status: 'pending', submittedAt: null, reviewMessage: dto.message, statusReason: dto.reasonCode },
+    });
+    expect(audit.log).toHaveBeenCalledWith('admin-1', expect.objectContaining({ action: 'org.request_changes' }), prisma);
+    await Promise.resolve();
+    expect(mail.sendOrgReview).toHaveBeenCalledWith('ada@luth.ng', 'Ada', 'LUTH', 'changes', dto.message);
+  });
+
+  it.each([
+    ['verified', {}],
+    ['suspended', {}],
+    ['pending', { submittedAt: null }],
+  ])('refuses for an organisation that is %s with nothing to review', async (status, over) => {
+    const { service, prisma } = setup(status, over);
+    const err = await service.requestChanges(admin, 'org-1', dto).catch((e) => e);
+    expect((err as AppException).getStatus()).toBe(409);
+    expect(prisma.organisation.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('AdminOrgsService.document', () => {
+  it('logs the view before returning the file', async () => {
+    const { service, prisma, audit } = setup('pending');
+    prisma.orgDocument.findUnique.mockResolvedValue({ mimeType: 'application/pdf', dataEnc: Buffer.from('x'), uploadedAt: SUBMITTED });
+    await expect(service.document(admin, 'org-1', 'licence')).resolves.toMatchObject({ mimeType: 'application/pdf' });
+    expect(audit.log).toHaveBeenCalledWith('admin-1', expect.objectContaining({ action: 'org.document_view', targetId: 'org-1' }));
+
+    audit.log.mockRejectedValue(new Error('log is down'));
+    await expect(service.document(admin, 'org-1', 'licence')).rejects.toThrow('log is down');
   });
 });
