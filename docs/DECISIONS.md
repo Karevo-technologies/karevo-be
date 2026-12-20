@@ -96,9 +96,27 @@ The QR flow needs somewhere to store an organisation's request between `POST /sc
 
 The spec returns `423` after 5 failed logins "per account". Anyone who knows a user's email could then lock that user out on purpose.
 
-Instead, login is throttled at 5 attempts per 15 minutes per **IP + email** pair (`KarevoThrottlerGuard`). Every failure still appears in the user's activity log. Account lockout (`423`) is used for PINs only (D-02).
+Instead, login is throttled at 5 attempts per 15 minutes per **IP + email** pair. Every failure still appears in the user's activity log. Account lockout (`423`) is used for PINs only (D-02).
 
-Known gap: an attacker spread across many IPs is not slowed by this. Add a CAPTCHA after repeated failures, or a slower per-account backoff, before launch.
+**Who a limit counts against** (`rateLimitKey`, used by `KarevoThrottlerGuard`), most specific first:
+
+1. A valid access token: that account (patient, organisation member or admin).
+2. A valid sign-in challenge (email code, 2FA): the account signing in.
+3. An email address in the body: that address with the IP.
+4. A one-time token in the body (password reset, invites): a hash of that token.
+5. Refreshing or ending a session: that session.
+6. Anything else: the IP.
+
+Only tokens this API signed can name an account, so nobody can spend another person's limit. Varying an address or a token only earns a fresh limit of one's own.
+
+Why not the IP alone: behind Render's proxy and the users dashboard's Vercel `/api` rewrite, `req.ip` is a proxy's address, shared by many people. On 2026-12-19, probes of `x-ratelimit-remaining` on the live API showed requests from one machine landing in different counters, and direct requests sharing counters with requests made through the dashboard. Keyed by IP alone, everyone shared a few counters: about 10 completed sign-ups an hour on each, and anyone could block sign-in for everybody.
+
+Known gaps:
+
+- Until the API sees real client IPs, nothing limits one client across many addresses or tokens. Sign-up codes, the one email anyone can make us send to any address, therefore also have one limit for everyone: `SIGNUP_CODES_PER_HOUR`, 500 an hour (`email-codes.ts`). Password reset emails only reach existing accounts and keep their per-account limits.
+- Google sign-in has no account to count against until Google answers, so it counts per IP, at 100 per 15 minutes (`LIMITS.google`).
+- To get real client IPs back, either send the visitor's IP from Vercel in a header protected by a shared secret, or serve the dashboard and API from one site (for example dashboard.karevo.id and api.karevo.id) so browsers call the API directly. Then check the header chain on Render and set `TRUST_PROXY` to match.
+- An attacker spread across many IPs is not slowed by the per-IP part. Add a CAPTCHA after repeated failures, or a slower per-account backoff, before launch.
 
 Throttler storage is in memory. Move it to Redis before running more than one instance.
 
@@ -165,7 +183,7 @@ In the spec, sign-up creates an account for whatever address is typed, without c
 
 - Sign-up is three calls. `POST /auth/register/start {email}` emails a 6-digit code. `POST /auth/register/verify {email, code}` returns a `signupToken`. `POST /auth/register` requires it: the token is random, stored as a SHA-256 hash, valid for 30 minutes, and spent in the transaction that creates the account.
 - `register/start` always returns `202`. If the address already has an account, its owner gets a "you already have a Karevo account" email instead of a code. The answer and its timing don't reveal which addresses are registered, and the owner learns that someone tried.
-- Codes come from a CSPRNG, are stored as an HMAC (`BLIND_INDEX_KEY`) and compared in constant time. Each lasts 10 minutes and allows 5 guesses, counted before checking; a new code cancels the old ones. Per address and purpose: one a minute, 5 an hour, 10 a day, enforced under a Postgres advisory lock so parallel requests can't slip past. The route throttles (`emailCode`, `emailCodeCheck`) apply on top. At most 50 guesses a day against a million possible codes gives a guesser a 1-in-20,000 chance per address per day.
+- Codes come from a CSPRNG, are stored as an HMAC (`BLIND_INDEX_KEY`) and compared in constant time. Each lasts 10 minutes and allows 5 guesses, counted before checking; a new code cancels the old ones. Per address and purpose: one a minute, 5 an hour, 10 a day, enforced under a Postgres advisory lock so parallel requests can't slip past. The route throttles (`emailCode`, `emailCodeCheck`) apply on top, and sign-up codes also have one limit for everyone, 500 an hour (D-09). At most 50 guesses a day against a million possible codes gives a guesser a 1-in-20,000 chance per address per day.
 - Accounts made before this have `emailVerifiedAt = null` and confirm their address once, at their next password sign-in: `POST /auth/login` returns `200 {emailVerificationRequired: true, challengeToken}` and emails a code, `POST /auth/email/verify {challengeToken, code}` confirms it and signs in (2FA still applies), and `POST /auth/email/resend {challengeToken}` sends another. The challenge token is a 15-minute JWT with `typ: "email"`, which the guard never accepts as an access token. Accounts made with Google, and passwords reset by email link, count as confirmed.
 
 Codes rather than links: the code is typed into the tab that asked for it, so the account is finished on the device that started it, and mail scanners that open every link can't confirm anything.

@@ -2,6 +2,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import { LIMITS } from './common/throttle/limits';
 import { setTestEnv } from './test-env';
 
 setTestEnv();
@@ -217,6 +218,60 @@ describe('App wiring', () => {
         .send({});
       expect(res.status).toBe(400);
       expect(res.body.error.fields).toHaveProperty('reasonCode');
+    });
+  });
+
+  // Every request in these tests comes from the same IP, as requests from many
+  // people do behind Render's and Vercel's proxies (D-09).
+  describe('rate limits', () => {
+    const OTHER_USER_ID = '6f7c1d1e-0000-4000-8000-000000000002';
+    const remaining = (res: request.Response) => Number(res.headers['x-ratelimit-remaining']);
+    const PER_MINUTE = LIMITS.default.default.limit;
+
+    it('counts signed-in requests per account, not per IP', async () => {
+      const jwt = app.get(JwtService);
+      const other = await jwt.signAsync({ sub: OTHER_USER_ID, sid: SESSION_ID, typ: 'access' });
+      const forged = await jwt.signAsync({ sub: OTHER_USER_ID, sid: SESSION_ID, typ: 'access' }, { secret: 'f'.repeat(32) });
+      const records = (bearer?: string) => {
+        const req = http().get('/api/v1/records');
+        return bearer ? req.set('Authorization', `Bearer ${bearer}`) : req;
+      };
+
+      const first = remaining(await records(token));
+      expect(remaining(await records(token))).toBe(first - 1);
+      // Another account starts with its own full allowance.
+      expect(remaining(await records(other))).toBe(PER_MINUTE - 1);
+      // A token this API didn't sign can't claim that account: it counts against the IP, like no token.
+      const anonymous = remaining(await records(forged));
+      expect(remaining(await records())).toBe(anonymous - 1);
+    });
+
+    it('gives each email address its own sign-up limit', async () => {
+      // An invalid body still counts: the limit is checked before validation.
+      const start = (email: string) => http().post('/api/v1/auth/register/start').send({ email });
+      const allowed = LIMITS.emailCode.default.limit;
+
+      for (let i = 0; i <= allowed; i++) expect((await start(`person-${i}`)).status).toBe(400);
+
+      for (let i = 0; i < allowed; i++) expect((await start('same-person')).status).toBe(400);
+      const over = await start('same-person');
+      expect(over.status).toBe(429);
+      expect(over.body.error.code).toBe('RATE_LIMITED');
+    });
+
+    it('counts session refreshes per session', async () => {
+      const refresh = (sessionId: string) =>
+        http().post('/api/v1/auth/refresh').set('Origin', 'https://evil.example').set('Cookie', `karevo_rt=${sessionId}.secret`);
+
+      const first = remaining(await refresh('6f7c1d1e-0000-4000-8000-0000000000d1'));
+      expect(remaining(await refresh('6f7c1d1e-0000-4000-8000-0000000000d1'))).toBe(first - 1);
+      expect(remaining(await refresh('6f7c1d1e-0000-4000-8000-0000000000d2'))).toBe(PER_MINUTE - 1);
+    });
+
+    it('gives Google sign-in its own limit, above the password one', async () => {
+      const res = await http().post('/api/v1/auth/google').set('Origin', 'https://evil.example').send({ code: 'x' });
+      expect(Number(res.headers['x-ratelimit-limit'])).toBe(LIMITS.google.default.limit);
+      expect(LIMITS.google.default.limit).toBeGreaterThan(LIMITS.login.default.limit);
     });
   });
 });

@@ -77,4 +77,5 @@ Enabling and confirming 2FA is in the account module (D-01).
 - IP-to-city lookup for `session.location`, currently `null`.
 - Replace the breached-password list (D-11).
 - Redis-backed throttler storage before running more than one instance (D-09).
+- Real client IPs behind Render and Vercel, so the per-IP parts of the rate limits count per visitor again (D-09).
 - Linking a Google account to an existing account, chosen by its owner while signed in.

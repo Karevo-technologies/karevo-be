@@ -18,6 +18,14 @@ export const EMAIL_CODE_GUESSES = 5;
 const MIN_GAP = MINUTE;
 const PER_HOUR = 5;
 const PER_DAY = 10;
+/**
+ * Sign-up codes go to addresses nobody has proved yet, so they also have one
+ * limit for everyone: the route limits can't tell people apart by IP (D-09),
+ * and this stops one script from mailing thousands of strangers through us.
+ * Set well above a busy hour of real sign-ups. Decoys (addresses that already
+ * have an account) count too, so the limit reveals nothing about accounts.
+ */
+export const SIGNUP_CODES_PER_HOUR = 500;
 /** Time to finish the sign-up form after entering the right code. */
 const SIGNUP_TOKEN_MINUTES = 30;
 
@@ -29,8 +37,8 @@ type Db = PrismaService | Prisma.TransactionClient;
  * Only an HMAC of each code is stored, keyed with BLIND_INDEX_KEY and bound to
  * its purpose and address, so the database alone doesn't reveal live codes. A
  * code works for 10 minutes and allows 5 guesses; asking for a new one cancels
- * the old one. The per-address sending limits come on top of the per-IP route
- * limits, so nobody can flood an inbox or keep guessing with fresh codes: 5
+ * the old one. The per-address sending limits come on top of the route limits
+ * (D-09), so nobody can flood an inbox or keep guessing with fresh codes: 5
  * guesses on each of at most 10 codes a day is 50 guesses out of a million.
  */
 @Injectable()
@@ -75,6 +83,12 @@ export class EmailCodeService {
       const lastHour = recent.filter((r) => now.getTime() - r.createdAt.getTime() < HOUR).length;
       if (recent.length >= PER_DAY) throw rateLimited('Too many codes for this email address today. Try again tomorrow.');
       if (lastHour >= PER_HOUR) throw rateLimited('Too many codes for this email address. Try again in an hour.');
+      if (purpose === 'signup') {
+        const everyone = await tx.emailCode.count({ where: { purpose, createdAt: { gt: new Date(now.getTime() - HOUR) } } });
+        if (everyone >= SIGNUP_CODES_PER_HOUR) {
+          throw rateLimited("We're sending a lot of sign-up codes right now. Please try again in a few minutes.");
+        }
+      }
 
       await tx.emailCode.updateMany({ where: { purpose, email, usedAt: null }, data: { usedAt: now } });
       const code = opts.decoy ? null : randomInt(0, 1_000_000).toString().padStart(6, '0');
