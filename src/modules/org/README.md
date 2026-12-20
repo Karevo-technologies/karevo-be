@@ -49,7 +49,7 @@ This is the API for the organisation dashboard (`karevo-doctors-dashboard`): hos
 
 ## Changes needed in `karevo-doctors-dashboard`
 
-- **Patient IDs** use `KV-XXXX-XXXX`. Change the mocks and the `KID-…` placeholders (plan Q1).
+- **Patient IDs** use `KV-XXXX-XXXX-XXXX` (D-35). Change the mocks and the `KID-…` placeholders (plan Q1).
 - **The QR scanner** should send the scanned string to `POST /org/visits` instead of comparing it with the Karevo ID (plan Q2).
 - **Hide "Add patient"** for the beta (plan Q3).
 - **Uploads are text only:** replace the file input with summary and details fields, and add a category picker (plan Q5).

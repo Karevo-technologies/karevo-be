@@ -5,7 +5,7 @@ import { ActivityService } from '../../activity/activity.service';
 import { AppException } from '../../common/errors/app.exception';
 import { CryptoService } from '../../crypto/crypto.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { KAREVO_ID_REGEX } from '../org/dto/org.dto';
+import { KAREVO_ID_MESSAGE, KAREVO_ID_REGEX } from '../org/dto/org.dto';
 import { RequestAdmin } from './admin-context';
 import { AdminAuditService } from './admin-audit.service';
 import { AdminUserView, ListUsersQueryDto, NinDecisionDto } from './dto/admin.dto';
@@ -30,7 +30,7 @@ export class AdminUsersService {
 
   async getByKarevoId(admin: RequestAdmin, rawKarevoId: string): Promise<AdminUserView> {
     const karevoId = rawKarevoId.trim().toUpperCase();
-    if (!KAREVO_ID_REGEX.test(karevoId)) throw AppException.validation({ karevoId: 'Enter a Karevo ID like KV-1234-5678' });
+    if (!KAREVO_ID_REGEX.test(karevoId)) throw AppException.validation({ karevoId: KAREVO_ID_MESSAGE });
     const user = await this.prisma.user.findUnique({ where: { karevoId } });
     if (!user) throw AppException.notFound('Patient');
     // Lookups are logged too, so unusual browsing of patient accounts shows up in the audit log.

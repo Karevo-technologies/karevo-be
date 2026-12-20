@@ -56,7 +56,7 @@ async function main() {
   const ninEnc = crypto.encrypt(DEMO.nin);
   const user = await prisma.user.create({
     data: {
-      karevoId: 'KV-2847-9931',
+      karevoId: 'KV-2847-9931-4410',
       name: DEMO.name,
       email: DEMO.email,
       passwordHash: await crypto.hashSecret(DEMO.password),

@@ -18,7 +18,7 @@ import {
 import { AccessVia, AdminRole, AdminStatus, ConsentStatus, NinStatus, OrgKind, OrgStatus, ShareCategory } from '@prisma/client';
 import { CursorQueryDto } from '../../../common/pagination/pagination';
 import { NormalizeEmail, Trim } from '../../../common/validation/transforms';
-import { KAREVO_ID_REGEX } from '../../org/dto/org.dto';
+import { KAREVO_ID_MESSAGE, KAREVO_ID_REGEX } from '../../org/dto/org.dto';
 import { REASON_CODES, ReasonCode } from '../admin-context';
 
 // ---------- auth ----------
@@ -163,7 +163,7 @@ export class ListUsersQueryDto extends CursorQueryDto {
 export class ListAdminConsentsQueryDto extends CursorQueryDto {
   @IsOptional() @IsEnum(ConsentStatus) status?: ConsentStatus;
   @IsOptional() @IsUUID() orgId?: string;
-  @IsOptional() @Trim() @Matches(KAREVO_ID_REGEX) karevoId?: string;
+  @IsOptional() @Trim() @Matches(KAREVO_ID_REGEX, { message: KAREVO_ID_MESSAGE }) karevoId?: string;
 }
 
 export interface AdminConsentView {
@@ -181,7 +181,7 @@ export interface AdminConsentView {
 }
 
 export class RecordAccessQueryDto extends CursorQueryDto {
-  @IsOptional() @Trim() @Matches(KAREVO_ID_REGEX) karevoId?: string;
+  @IsOptional() @Trim() @Matches(KAREVO_ID_REGEX, { message: KAREVO_ID_MESSAGE }) karevoId?: string;
   @IsOptional() @IsUUID() orgId?: string;
   @IsOptional() @IsEnum(AccessVia) via?: AccessVia;
   @IsOptional() @IsDateString() from?: string;

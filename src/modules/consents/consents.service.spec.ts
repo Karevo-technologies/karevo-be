@@ -64,7 +64,7 @@ describe('ConsentsService', () => {
       status: 'pending',
       scope: ['blood'],
       org: mockOrg,
-      user: { karevoId: 'KV-0000-0001' },
+      user: { karevoId: 'KV-0000-0000-0001' },
     };
     prisma.consentRequest.findFirst.mockResolvedValue(existing);
     prisma.consentRequest.updateMany.mockResolvedValue({ count: 1 });
@@ -101,7 +101,7 @@ describe('ConsentsService', () => {
       'org-1',
       null,
       'Request Approved',
-      expect.stringContaining('KV-0000-0001'),
+      expect.stringContaining('KV-0000-0000-0001'),
       'approved',
       expect.anything(),
     );

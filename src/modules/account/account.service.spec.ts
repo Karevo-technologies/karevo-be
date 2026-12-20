@@ -64,7 +64,7 @@ describe('AccountService', () => {
   it('updates profile name and records activity', async () => {
     prisma.user.update.mockResolvedValue({
       id: 'user-1',
-      karevoId: 'KV-1234-5678',
+      karevoId: 'KV-1234-5678-9012',
       name: 'Ada Lovelace',
       email: 'ada@example.com',
       ninLast4: '1234',
@@ -81,7 +81,7 @@ describe('AccountService', () => {
   it('sets only the avatar when only the avatar is sent, and can clear it', async () => {
     const row = {
       id: 'user-1',
-      karevoId: 'KV-1234-5678',
+      karevoId: 'KV-1234-5678-9012',
       name: 'Ada',
       email: 'ada@example.com',
       ninLast4: null,
@@ -231,7 +231,7 @@ describe('AccountService', () => {
   it('returns unmasked NIN on id-card endpoint', async () => {
     prisma.user.findUnique.mockResolvedValue({
       id: 'user-1',
-      karevoId: 'KV-1111-2222',
+      karevoId: 'KV-1111-2222-3333',
       name: 'Ada',
       ninEnc: 'enc-nin',
       ninStatus: 'verified',

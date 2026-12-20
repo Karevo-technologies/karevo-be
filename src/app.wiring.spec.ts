@@ -206,7 +206,7 @@ describe('App wiring', () => {
 
     it('blocks patient work until Karevo approves the organisation', async () => {
       orgStatus = 'pending';
-      const res = await http().get('/api/v1/org/patients/KV-1111-2222').set(bearer(orgToken));
+      const res = await http().get('/api/v1/org/patients/KV-1111-2222-3333').set(bearer(orgToken));
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe('ORG_NOT_VERIFIED');
     });
