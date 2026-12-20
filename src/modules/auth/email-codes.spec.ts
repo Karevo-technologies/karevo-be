@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto';
 import { AppException } from '../../common/errors/app.exception';
 import { CryptoService } from '../../crypto/crypto.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { EMAIL_CODE_GUESSES, EmailCodeService } from './email-codes';
+import { EMAIL_CODE_GUESSES, EmailCodeService, SIGNUP_CODES_PER_HOUR } from './email-codes';
 
 const EMAIL = 'ada@example.com';
 const MINUTE = 60_000;
@@ -47,6 +47,7 @@ function fakeDb() {
         hit.forEach((r) => write(r, data));
         return { count: hit.length };
       }),
+      count: jest.fn(async ({ where }) => matching(where).length),
     },
     $executeRaw: jest.fn(async () => 1),
     $transaction: jest.fn(async (fn) => fn(prisma)),
@@ -151,6 +152,37 @@ describe('EmailCodeService', () => {
 
     later(24 * 60 * MINUTE);
     await expect(codes.issue('signup', EMAIL)).resolves.toMatch(/^\d{6}$/);
+  });
+
+  describe(`with ${SIGNUP_CODES_PER_HOUR} sign-up codes sent to other addresses`, () => {
+    /** Fills the last hour with sign-up codes to other addresses, decoys included. */
+    function busyHour(rows: Row[], minutesAgo = 30) {
+      for (let i = 0; i < SIGNUP_CODES_PER_HOUR; i++) {
+        rows.push({ purpose: 'signup', email: `stranger-${i}@example.com`, usedAt: null, verifiedAt: null, createdAt: new Date(Date.now() - minutesAgo * MINUTE) });
+      }
+    }
+
+    it('pauses sign-up codes for everyone, without saying whether the address has an account', async () => {
+      const { codes, rows } = setup();
+      busyHour(rows);
+
+      const err = await failure(codes.issue('signup', EMAIL));
+      expect(err.getStatus()).toBe(429);
+      expect(err.message).toContain('a lot of sign-up codes');
+      expect((await failure(codes.issue('signup', 'has-an-account@example.com', { decoy: true }))).message).toBe(err.message);
+    });
+
+    it('counts only the last hour', async () => {
+      const { codes, rows } = setup();
+      busyHour(rows, 61);
+      await expect(codes.issue('signup', EMAIL)).resolves.toMatch(/^\d{6}$/);
+    });
+
+    it('leaves sign-in codes alone: those need the right password first', async () => {
+      const { codes, rows } = setup();
+      busyHour(rows);
+      await expect(codes.issue('signin', EMAIL, { userId: 'u1' })).resolves.toMatch(/^\d{6}$/);
+    });
   });
 
   it('stores a decoy no code can match when the address already has an account', async () => {

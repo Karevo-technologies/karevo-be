@@ -125,7 +125,7 @@ export class AuthController {
    */
   @Post('google')
   @HttpCode(HttpStatus.OK)
-  @Throttle(LIMITS.login)
+  @Throttle(LIMITS.google)
   async google(
     @Body() dto: GoogleAuthDto,
     @Req() req: Request,
