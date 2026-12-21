@@ -24,5 +24,6 @@ export function toMemberView(m: OrgMember): MemberView {
     status: m.status,
     createdAt: m.createdAt.toISOString(),
     activatedAt: m.activatedAt ? m.activatedAt.toISOString() : null,
+    twoFactorEnabled: !!m.totpConfirmedAt,
   };
 }

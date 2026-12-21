@@ -33,6 +33,10 @@ import {
   OrgMeView,
   OrgProfileView,
   OrgSummaryView,
+  OrgTwoFactorCodeDto,
+  OrgTwoFactorDisableDto,
+  OrgTwoFactorSetupDto,
+  OrgTwoFactorSetupResponse,
   OrgVerificationView,
   PatientLookupView,
   PatientRecordsView,
@@ -43,6 +47,7 @@ import {
   VisitView,
 } from './dto/org.dto';
 import { CurrentMember, OrgRoles, RequestOrgMember, RequireVerifiedOrg } from './org-context';
+import { OrgTwoFactorService } from './org-two-factor.service';
 import { MAX_DOCUMENT_BYTES } from './org-documents';
 import { OrgPatientsService } from './org-patients.service';
 import { OrgService } from './org.service';
@@ -56,6 +61,7 @@ export class OrgController {
   constructor(
     private readonly org: OrgService,
     private readonly verification: OrgVerificationService,
+    private readonly twoFactor: OrgTwoFactorService,
   ) {}
 
   @Get('me')
@@ -121,6 +127,37 @@ export class OrgController {
   }
 
   // ---------- team ----------
+
+  // ---------- your own account (D-39) ----------
+
+  @Post('me/2fa/setup')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(LIMITS.accountSecurity)
+  setupTwoFactor(@CurrentMember() me: RequestOrgMember, @Body() dto: OrgTwoFactorSetupDto): Promise<OrgTwoFactorSetupResponse> {
+    return this.twoFactor.setup(me, dto);
+  }
+
+  @Post('me/2fa/confirm')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(LIMITS.accountSecurity)
+  confirmTwoFactor(@CurrentMember() me: RequestOrgMember, @Body() dto: OrgTwoFactorCodeDto) {
+    return this.twoFactor.confirm(me, dto.code);
+  }
+
+  @Post('me/2fa/disable')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(LIMITS.accountSecurity)
+  disableTwoFactor(@CurrentMember() me: RequestOrgMember, @Body() dto: OrgTwoFactorDisableDto) {
+    return this.twoFactor.disable(me, dto);
+  }
+
+  /** An admin clears a teammate's two-factor after a lost phone. */
+  @Post('members/:id/2fa/reset')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @OrgRoles('admin')
+  resetMemberTwoFactor(@CurrentMember() me: RequestOrgMember, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
+    return this.twoFactor.resetForMember(me, id);
+  }
 
   @Get('members')
   listMembers(@CurrentMember() me: RequestOrgMember): Promise<MemberView[]> {

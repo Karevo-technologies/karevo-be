@@ -25,6 +25,8 @@ import {
   OrgAuthResponse,
   OrgLoginDto,
   OrgSignupTokenResponse,
+  OrgTwoFactorChallengeResponse,
+  OrgTwoFactorVerifyDto,
   RegisterOrgDto,
   ResetOrgPasswordDto,
   StartOrgSignupDto,
@@ -95,8 +97,22 @@ export class OrgAuthController {
     @Body() dto: OrgLoginDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<OrgAuthResponse> {
+  ): Promise<OrgAuthResponse | OrgTwoFactorChallengeResponse> {
     const { body, refreshToken } = await this.auth.login(dto, clientContext(req));
+    // With two-factor on there is no session yet, only a challenge for /2fa/verify.
+    if (refreshToken) setRealmCookie(res, ORG_COOKIE, refreshToken, this.cookieSecure, ORG_SESSION.refreshTtlMs);
+    return body;
+  }
+
+  @Post('2fa/verify')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(LIMITS.login)
+  async verifyTwoFactor(
+    @Body() dto: OrgTwoFactorVerifyDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<OrgAuthResponse> {
+    const { body, refreshToken } = await this.auth.verifyTwoFactor(dto, clientContext(req));
     setRealmCookie(res, ORG_COOKIE, refreshToken, this.cookieSecure, ORG_SESSION.refreshTtlMs);
     return body;
   }

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { OrgMember } from '@prisma/client';
 import { ActivityService } from '../../activity/activity.service';
 import { AppException } from '../../common/errors/app.exception';
@@ -16,15 +17,20 @@ import {
   OrgAuthResponse,
   OrgLoginDto,
   OrgSignupTokenResponse,
+  OrgTwoFactorChallengeResponse,
+  OrgTwoFactorVerifyDto,
   RegisterOrgDto,
   ResetOrgPasswordDto,
   StartOrgSignupDto,
 } from './dto/org.dto';
 import { toMemberView, toOrgProfileView } from './org.presenters';
 import { OrgSessionService } from './org-session.service';
+import { OrgTwoFactorService } from './org-two-factor.service';
 
 const BLOCKED_ORG_STATUSES = ['suspended', 'rejected'];
 const RESET_LINK_MINUTES = 30;
+/** Time to open the authenticator app and type a code. */
+const TWO_FACTOR_CHALLENGE_SECONDS = 300;
 /** Per account: one reset email a minute and 5 an hour, so nobody can flood an inbox. */
 const RESET_EMAIL_GAP_MS = 60_000;
 const RESET_EMAILS_PER_HOUR = 5;
@@ -47,6 +53,8 @@ export class OrgAuthService {
     private readonly emailCodes: EmailCodeService,
     private readonly mail: MailService,
     private readonly security: SecurityLogService,
+    private readonly jwt: JwtService,
+    private readonly twoFactor: OrgTwoFactorService,
   ) {}
 
   /**
@@ -139,7 +147,10 @@ export class OrgAuthService {
     };
   }
 
-  async login(dto: OrgLoginDto, client: ClientContext): Promise<{ body: OrgAuthResponse; refreshToken: string }> {
+  async login(
+    dto: OrgLoginDto,
+    client: ClientContext,
+  ): Promise<{ body: OrgAuthResponse; refreshToken: string } | { body: OrgTwoFactorChallengeResponse; refreshToken?: undefined }> {
     const member = await this.prisma.orgMember.findUnique({ where: { email: dto.email }, include: { org: true } });
     if (!member?.passwordHash) {
       await this.crypto.verifySecret(await this.getDummyHash(), dto.password);
@@ -162,8 +173,40 @@ export class OrgAuthService {
       throw AppException.invalidCredentials();
     }
 
+    // Two-factor on: the password was right, now the code (D-39).
+    if (member.totpConfirmedAt) {
+      const challengeToken = await this.jwt.signAsync({ sub: member.id, typ: 'org_2fa' }, { expiresIn: TWO_FACTOR_CHALLENGE_SECONDS });
+      return { body: { mfaRequired: true, challengeToken } };
+    }
+
     const { session, refreshToken } = await this.sessions.create(member.id, client);
     await this.security.record({ realm: 'org', event: 'sign_in', outcome: 'success', actorId: member.id, orgId: member.orgId, sessionId: session.id, reason: 'password' });
+    const tokens = await this.sessions.issueAccessToken(member.id, session.id);
+    return { body: { ...tokens, me: { member: toMemberView(member), org: toOrgProfileView(member.org) } }, refreshToken };
+  }
+
+  /** Sign-in step 2: the code from the authenticator app. */
+  async verifyTwoFactor(dto: OrgTwoFactorVerifyDto, client: ClientContext): Promise<{ body: OrgAuthResponse; refreshToken: string }> {
+    let payload: { sub?: unknown; typ?: unknown };
+    try {
+      payload = await this.jwt.verifyAsync(dto.challengeToken);
+    } catch {
+      throw AppException.unauthenticated('That took too long. Please sign in again.');
+    }
+    if (payload.typ !== 'org_2fa' || typeof payload.sub !== 'string') throw AppException.unauthenticated('Please sign in again.');
+
+    const member = await this.prisma.orgMember.findUnique({ where: { id: payload.sub }, include: { org: true } });
+    if (!member || member.status !== 'active' || BLOCKED_ORG_STATUSES.includes(member.org.status) || !member.totpConfirmedAt || !member.totpSecretEnc) {
+      throw AppException.invalidCredentials();
+    }
+    const ok = await this.twoFactor.consume(member.id, this.crypto.decrypt(member.totpSecretEnc), dto.code, member.twoFactorLastStep);
+    if (!ok) {
+      await this.security.record({ realm: 'org', event: 'mfa_failed', outcome: 'failure', actorId: member.id, orgId: member.orgId, reason: 'wrong_or_reused_code' });
+      throw AppException.validation({ code: "That code isn't right. Try the newest one in your app." });
+    }
+
+    const { session, refreshToken } = await this.sessions.create(member.id, client);
+    await this.security.record({ realm: 'org', event: 'sign_in', outcome: 'success', actorId: member.id, orgId: member.orgId, sessionId: session.id, reason: 'password_and_mfa' });
     const tokens = await this.sessions.issueAccessToken(member.id, session.id);
     return { body: { ...tokens, me: { member: toMemberView(member), org: toOrgProfileView(member.org) } }, refreshToken };
   }

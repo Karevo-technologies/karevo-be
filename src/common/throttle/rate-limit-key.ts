@@ -29,6 +29,7 @@ const CHALLENGE_TOKENS = new Map([
   ['email', 'user'],
   ['2fa', 'user'],
   ['admin_2fa', 'admin'],
+  ['org_2fa', 'org'],
 ]);
 
 /** Each realm's refresh cookie holds "<session id>.<secret>" and is only sent to that realm's auth routes. */
