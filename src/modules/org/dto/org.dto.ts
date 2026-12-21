@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  IsJWT,
   ArrayMinSize,
   ArrayUnique,
   IsArray,
@@ -115,6 +116,37 @@ export class OrgLoginDto {
 }
 
 export class ForgotOrgPasswordDto extends StartOrgSignupDto {}
+
+/** Sign-in step 2 when two-factor is on (D-39). */
+export class OrgTwoFactorVerifyDto {
+  @IsJWT() challengeToken: string;
+  @Trim() @Matches(/^\d{6}$/, { message: 'Enter the 6-digit code from your authenticator app' }) code: string;
+}
+
+export class OrgTwoFactorSetupDto {
+  @IsString() @MinLength(1) @MaxLength(128) password: string;
+}
+
+export class OrgTwoFactorCodeDto {
+  @Trim() @Matches(/^\d{6}$/, { message: 'Enter the 6-digit code from your authenticator app' }) code: string;
+}
+
+export class OrgTwoFactorDisableDto extends OrgTwoFactorCodeDto {
+  @IsString() @MinLength(1) @MaxLength(128) password: string;
+}
+
+export interface OrgTwoFactorSetupResponse {
+  /** otpauth:// link for the QR code */
+  setupUri: string;
+  /** The same secret, for typing into an app by hand */
+  secret: string;
+}
+
+/** Login answers this instead of a session when two-factor is on. */
+export interface OrgTwoFactorChallengeResponse {
+  mfaRequired: true;
+  challengeToken: string;
+}
 
 export class ResetOrgPasswordDto {
   @IsString()
@@ -253,6 +285,8 @@ export interface MemberView {
   status: OrgMemberStatus;
   createdAt: string;
   activatedAt: string | null;
+  /** Authenticator codes are required at sign-in (D-39) */
+  twoFactorEnabled: boolean;
 }
 
 export interface OrgMeView {

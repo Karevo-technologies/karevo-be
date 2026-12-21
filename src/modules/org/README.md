@@ -25,6 +25,9 @@ This is the API for the organisation dashboard (`karevo-doctors-dashboard`): hos
 | POST | `/org/auth/login` `{email, password}` | staff | Sign in |
 | POST | `/org/auth/password/forgot` `{email}` | anyone | Emails a 30-minute link; always `202` (D-37) |
 | POST | `/org/auth/password/reset` `{token, newPassword}` | link holder | Sets the password and ends every session |
+| POST | `/org/auth/2fa/verify` `{challengeToken, code}` | staff | Sign-in step 2 when two-factor is on (D-39) |
+| POST | `/org/me/2fa/setup` `{password}`, `/org/me/2fa/confirm` `{code}`, `/org/me/2fa/disable` `{password, code}` | staff | Turn two-factor on or off |
+| POST | `/org/members/:id/2fa/reset` | admin | Clear a teammate's two-factor (lost phone); signs them out |
 | POST | `/org/auth/refresh`, `/org/auth/logout` | staff | Refresh cookie |
 | GET | `/org/me` | any | Signed-in member and their organisation |
 | GET | `/org/summary` | any | Home stat cards |

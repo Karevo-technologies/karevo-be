@@ -271,7 +271,7 @@ Production should use `manual` until a vendor's provider is written. `render.yam
 
 ### D-25 · No 2FA for organisation staff in the beta · Proposed
 
-Staff sign in with email and password only. Every staff account is created by invitation, organisation access is limited to verified organisations, and every record read is audited (D-28). Add TOTP for staff before general availability. Staff reset a forgotten password by email (D-37).
+Staff sign in with email and password only. Every staff account is created by invitation, organisation access is limited to verified organisations, and every record read is audited (D-28). Staff can now turn on authenticator codes (D-39). Staff reset a forgotten password by email (D-37).
 
 ### D-26 · Invite responses include the invite link · Proposed
 
@@ -367,3 +367,15 @@ Each entry keeps the IP, the raw `X-Forwarded-For` chain, the device, the method
 **Known gap:** behind Vercel's proxy, `ip` is often the proxy's address, not the visitor's (see D-09). `forwardedFor` usually holds the visitor's address, but its first entry can be forged by the client. Pass the real address from Vercel in a signed header, or serve the API from `api.karevo.id`, to make `ip` trustworthy.
 
 **Not decided yet:** how long to keep entries. Security logs are commonly kept for at least a year.
+
+### D-39 · Two-factor sign-in for organisation staff · Decided 2026-12-21
+
+Staff can turn on authenticator-app codes (TOTP), the same kind patients (D-01) and admins (D-23) use.
+
+- **Turning it on** takes the password, then the first code from the app. Until that code is confirmed, sign-in doesn't change.
+- **Signing in** with it on: the password answers `{ mfaRequired: true, challengeToken }` (a 5-minute token, `typ: "org_2fa"`) and no session; `POST /org/auth/2fa/verify` with the code starts the session. Each code works once.
+- **Turning it off** takes the password and a current code, so someone using an unlocked, signed-in computer can't.
+- **Lost phone:** an organisation admin resets a teammate's two-factor from Users, which also signs that person out everywhere. Resetting a password does not turn two-factor off.
+- Every step goes to the security log (D-38) and to the organisation's Activity page.
+
+**Not done yet:** letting an organisation require two-factor for all its staff, and a way for Karevo to reset it for an organisation's only admin. Until then, clear `totpSecretEnc`, `totpConfirmedAt` and `twoFactorLastStep` for that member in the database, as for admins (D-23).

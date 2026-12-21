@@ -262,19 +262,24 @@ model OrgDocument {
 
 /// Organisation staff. Invite-only: created `invited`, active once the invite is accepted.
 model OrgMember {
-  id           String          @id @default(uuid()) @db.Uuid
-  orgId        String          @db.Uuid
-  org          Organisation    @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  name         String
+  id                String          @id @default(uuid()) @db.Uuid
+  orgId             String          @db.Uuid
+  org               Organisation    @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  name              String
   /// Lower-cased, unique across all organisations (it is the login name).
-  email        String          @unique
-  passwordHash String?
-  role         OrgRole         @default(member)
-  status       OrgMemberStatus @default(invited)
-  invitedById  String?         @db.Uuid
-  activatedAt  DateTime?
-  removedAt    DateTime?
-  createdAt    DateTime        @default(now())
+  email             String          @unique
+  passwordHash      String?
+  role              OrgRole         @default(member)
+  status            OrgMemberStatus @default(invited)
+  invitedById       String?         @db.Uuid
+  activatedAt       DateTime?
+  removedAt         DateTime?
+  createdAt         DateTime        @default(now())
+  /// Authenticator secret (AES-GCM). Two-factor is on once `totpConfirmedAt` is set (D-39).
+  totpSecretEnc     String?
+  totpConfirmedAt   DateTime?
+  /// Last accepted time step, so each code works once.
+  twoFactorLastStep Int?
 
   invites         OrgInvite[]
   sessions        OrgSession[]

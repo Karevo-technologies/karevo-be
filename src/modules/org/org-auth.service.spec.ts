@@ -37,7 +37,7 @@ function setup({ status = 'active', orgStatus = 'verified', breached = false } =
   const activity = { recordOrg: jest.fn() };
   const policy = { isBreached: jest.fn(async () => breached) };
   const security = { record: jest.fn() };
-  const service = new OrgAuthService(prisma, crypto, {} as never, activity as never, policy as never, {} as never, mail as never, security as never);
+  const service = new OrgAuthService(prisma, crypto, {} as never, activity as never, policy as never, {} as never, mail as never, security as never, {} as never, {} as never);
   return { service, prisma, mail, activity, link, security, sent: () => background };
 }
 
