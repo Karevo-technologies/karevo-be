@@ -7,6 +7,7 @@ import { RefreshSessionStore, SessionDelegate } from '../../common/sessions/refr
 import { Env } from '../../config/env';
 import { CryptoService } from '../../crypto/crypto.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SecurityLogService } from '../../security/security-log.service';
 import { ClientContext, describeDevice } from '../auth/device';
 import { ADMIN_SESSION, AdminAccessTokenPayload, RequestAdmin } from './admin-context';
 
@@ -25,6 +26,7 @@ export class AdminSessionService {
     private readonly jwt: JwtService,
     crypto: CryptoService,
     config: ConfigService<Env, true>,
+    security: SecurityLogService,
   ) {
     this.accessTtl = config.get('JWT_ACCESS_TTL_SECONDS', { infer: true });
     this.secret = config.get('JWT_ADMIN_SECRET', { infer: true });
@@ -34,6 +36,7 @@ export class AdminSessionService {
       'adminId',
       ADMIN_SESSION.refreshTtlMs,
       ADMIN_SESSION.idleMs,
+      (event, session) => security.record({ realm: 'admin', event, outcome: 'blocked', actorId: session.adminId, sessionId: session.id }),
     );
   }
 

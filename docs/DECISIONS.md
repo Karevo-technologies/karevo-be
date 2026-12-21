@@ -345,3 +345,25 @@ Staff could only recover a forgotten password by being removed and invited again
 - `POST /org/auth/password/reset {token, newPassword}` sets the password, ends every session, adds "Password Reset" to the organisation's Activity page, and emails the owner that it changed.
 
 Staff have no second factor yet (D-25), so whoever reads a staff member's inbox can get into their account. That was already true of invites; it is one more reason to add 2FA.
+
+### D-38 · One security log for every realm · Decided 2026-12-21
+
+Before this, sign-in events were scattered: patients' went to their own activity list, admins' to the admin action log, and organisation staff sign-ins, sign-outs and every rate-limited or refused request were not recorded at all. Security reviewers need one place to answer "who tried to get in, from where, and what happened".
+
+`SecurityEvent` records, for patients, staff and admins:
+
+- **Getting in:** account created, sign-in (and how), failed sign-in with the reason (unknown account, wrong password, deactivated, invite not accepted, suspended organisation…), failed 2FA or email code.
+- **Getting out:** sign-out, idle sign-out, sessions ended by removing a device, signing out elsewhere or being removed from a team, and a replayed refresh token (D-13).
+- **Changing how someone gets in:** password reset requested, completed or tried with a bad link; password, PIN and 2FA changes; a wrong password when confirming a sensitive change; deactivation.
+- **Turned away:** every request refused by a rate limit (`429`) or a role or status check (`403`).
+
+Each entry keeps the IP, the raw `X-Forwarded-For` chain, the device, the method and path (never the query string), a short reason and the session. A typed address is stored only as an HMAC (for exact lookups) and a hint such as `ad***@clinic.com`; passwords, codes and tokens never are.
+
+- **Append-only** in the database, by the same trigger as the other audit tables (D-27). No foreign keys, so the trail outlives deleted accounts.
+- **Never blocks people:** if writing an entry fails, the request goes on and the failure is logged. Entries that describe a change are written in its transaction, so a rolled-back change leaves no entry.
+- Each entry is also one JSON line in the application log (`"security":true`), ready for a log search or alerting service.
+- **Reading it:** `GET /admin/audit/security-events` and `/security-summary`, for super admins and compliance officers. Searching by address, IP or account is written to the admin action log.
+
+**Known gap:** behind Vercel's proxy, `ip` is often the proxy's address, not the visitor's (see D-09). `forwardedFor` usually holds the visitor's address, but its first entry can be forged by the client. Pass the real address from Vercel in a signed header, or serve the API from `api.karevo.id`, to make `ip` trustworthy.
+
+**Not decided yet:** how long to keep entries. Security logs are commonly kept for at least a year.

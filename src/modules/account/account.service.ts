@@ -10,6 +10,7 @@ import { CryptoService } from '../../crypto/crypto.service';
 import { generateTotpSecret } from '../../crypto/totp';
 import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SecurityLogService } from '../../security/security-log.service';
 import { GoogleIdentityService } from '../auth/google-identity';
 import { PasswordPolicyService } from '../auth/password-policy';
 import { consumeTotpCode } from '../auth/two-factor';
@@ -35,6 +36,7 @@ export class AccountService {
     private readonly passwordPolicy: PasswordPolicyService,
     private readonly google: GoogleIdentityService,
     private readonly mail: MailService,
+    private readonly security: SecurityLogService,
   ) {}
 
   async getMe(me: RequestUser): Promise<UserView> {
@@ -205,6 +207,7 @@ export class AccountService {
   private async assertCanDisableTwoFactor(user: User, dto: SetTwoFactorDto): Promise<void> {
     if (dto.password && user.hasPassword) {
       if (await this.crypto.verifySecret(user.passwordHash, dto.password)) return;
+      await this.security.record({ realm: 'patient', event: 'reauth_failed', outcome: 'failure', actorId: user.id, reason: 'disable_2fa' });
       throw AppException.validation({ password: 'Incorrect password' });
     }
     if (dto.googleCode && !user.hasPassword) {
@@ -274,6 +277,7 @@ export class AccountService {
     if (!user.hasPassword) return this.confirmWithGoogle(user, proof.googleCode);
     if (!proof.password) throw AppException.validation({ [messages.field]: messages.missing });
     if (await this.crypto.verifySecret(user.passwordHash, proof.password)) return;
+    await this.security.record({ realm: 'patient', event: 'reauth_failed', outcome: 'failure', actorId: user.id, reason: messages.field });
     throw AppException.validation({ [messages.field]: messages.wrong });
   }
 

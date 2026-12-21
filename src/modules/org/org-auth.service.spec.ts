@@ -36,8 +36,9 @@ function setup({ status = 'active', orgStatus = 'verified', breached = false } =
   };
   const activity = { recordOrg: jest.fn() };
   const policy = { isBreached: jest.fn(async () => breached) };
-  const service = new OrgAuthService(prisma, crypto, {} as never, activity as never, policy as never, {} as never, mail as never);
-  return { service, prisma, mail, activity, link, sent: () => background };
+  const security = { record: jest.fn() };
+  const service = new OrgAuthService(prisma, crypto, {} as never, activity as never, policy as never, {} as never, mail as never, security as never);
+  return { service, prisma, mail, activity, link, security, sent: () => background };
 }
 
 describe('OrgAuthService password reset', () => {
@@ -65,11 +66,21 @@ describe('OrgAuthService password reset', () => {
     expect(prisma.orgMember.updateMany).not.toHaveBeenCalled();
   });
 
-  it('answers the same for an unknown address', async () => {
-    const { service, prisma, mail } = setup();
+  it('answers the same for an unknown address, and logs the attempt', async () => {
+    const { service, prisma, mail, security } = setup();
     prisma.orgMember.findUnique.mockResolvedValue(null);
     await expect(service.forgotPassword({ email: 'nobody@clinic.test' })).resolves.toBeUndefined();
     expect(mail.sendInBackground).not.toHaveBeenCalled();
+    expect(security.record).toHaveBeenCalledWith(
+      expect.objectContaining({ realm: 'org', event: 'password_reset_requested', email: 'nobody@clinic.test', reason: 'unknown_account' }),
+    );
+  });
+
+  it('logs a link that does not work', async () => {
+    const { service, prisma, security } = setup();
+    prisma.orgPasswordResetToken.findUnique.mockResolvedValue(null);
+    await expect(service.resetPassword(dto)).rejects.toMatchObject({ status: 400 });
+    expect(security.record).toHaveBeenCalledWith(expect.objectContaining({ event: 'password_reset_failed', outcome: 'failure', reason: 'unknown_link' }));
   });
 
   it('lets an organisation still under review reset too', async () => {

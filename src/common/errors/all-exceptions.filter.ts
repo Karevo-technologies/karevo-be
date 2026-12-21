@@ -7,7 +7,8 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { Response } from 'express';
+import { Request, Response } from 'express';
+import { SecurityLogService } from '../../security/security-log.service';
 import { AppException, FieldErrors } from './app.exception';
 import { ErrorCode } from './error-codes';
 
@@ -35,13 +36,28 @@ const STATUS_CODES: Partial<Record<number, ErrorCode>> = {
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger('Exceptions');
 
-  catch(exception: unknown, host: ArgumentsHost) {
+  constructor(private readonly security?: SecurityLogService) {}
+
+  async catch(exception: unknown, host: ArgumentsHost) {
     const res = host.switchToHttp().getResponse<Response>();
     const [status, body] = this.toBody(exception);
+    if (status === HttpStatus.FORBIDDEN) await this.logDenied(host.switchToHttp().getRequest(), body.error.code);
     if (status >= 500 && status !== HttpStatus.NOT_IMPLEMENTED) {
       this.logger.error(exception instanceof Error ? exception.stack : String(exception));
     }
     res.status(status).json(body);
+  }
+
+  /** Someone tried something their role or organisation isn't allowed to: worth a look when it repeats. */
+  private async logDenied(req: Request & { user?: { id?: string }; orgMember?: { id: string; orgId: string }; admin?: { id: string } }, code: string) {
+    const [realm, actorId] = req.admin
+      ? (['admin', req.admin.id] as const)
+      : req.orgMember
+        ? (['org', req.orgMember.id] as const)
+        : req.user?.id
+          ? (['patient', req.user.id] as const)
+          : (['system', null] as const);
+    await this.security?.record({ realm, event: 'access_denied', outcome: 'blocked', actorId, orgId: req.orgMember?.orgId, reason: code });
   }
 
   private toBody(exception: unknown): [number, ErrorBody] {

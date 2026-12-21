@@ -170,6 +170,7 @@ export class SessionService {
     const idleMs = Date.now() - session.lastActiveAt.getTime();
     if (idleMs > autoSignOutMinutes * 60_000) {
       await this.revoke(session.id);
+      await this.activity.record(session.userId, 'auth', 'Signed out after inactivity', { device: session.deviceName, location: session.location });
       throw AppException.unauthenticated('You were signed out after a period of inactivity.');
     }
   }

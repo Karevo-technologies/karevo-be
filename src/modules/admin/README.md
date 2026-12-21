@@ -24,6 +24,8 @@ This is the API for the Karevo internal console (`karevo-admin`). Karevo staff u
 | --- | --- | --- | --- |
 | POST | `/admin/auth/login` `{email, password}` | — | Step 1: password; returns a challenge (and `setupUri` on first sign-in) |
 | POST | `/admin/auth/2fa/verify` `{challengeToken, code}` | — | Step 2: TOTP code; signs in |
+| GET | `/admin/audit/security-events` | super_admin, compliance_officer | The security log (D-38); filter by realm, event, outcome, email, IP, account, dates |
+| GET | `/admin/audit/security-summary` | super_admin, compliance_officer | Last 24 hours: sign-ins, failures, limits hit, flagged IPs and addresses |
 | POST | `/admin/auth/refresh`, `/admin/auth/logout` | — | Refresh cookie |
 | GET | `/admin/me` | all | Signed-in admin |
 | GET | `/admin/overview` | all | KPI cards; aggregates only, cached for 1 minute |

@@ -3,6 +3,7 @@ import { AdminUser, Prisma } from '@prisma/client';
 import { AppException } from '../../common/errors/app.exception';
 import { CryptoService } from '../../crypto/crypto.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SecurityLogService } from '../../security/security-log.service';
 import { PasswordPolicyService } from '../auth/password-policy';
 import { ADMIN_SESSION, RequestAdmin } from './admin-context';
 import { AdminAuditService } from './admin-audit.service';
@@ -33,6 +34,7 @@ export class AdminTeamService {
     private readonly crypto: CryptoService,
     private readonly audit: AdminAuditService,
     private readonly passwordPolicy: PasswordPolicyService,
+    private readonly security: SecurityLogService,
   ) {}
 
   async list(): Promise<AdminTeamMemberView[]> {
@@ -167,6 +169,7 @@ export class AdminTeamService {
         data: { revokedAt: new Date() },
       });
       await this.audit.log(me.id, { action: 'admin.password_change', targetType: 'admin', targetId: me.id, reasonCode: 'auth' }, tx);
+      await this.security.record({ realm: 'admin', event: 'password_changed', outcome: 'success', actorId: me.id }, tx);
     });
   }
 

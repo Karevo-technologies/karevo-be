@@ -46,6 +46,8 @@ export class RefreshSessionStore<T extends StoredSession> {
     private readonly ownerKey: string,
     private readonly ttlMs: number,
     private readonly idleMs: number,
+    /** Tells the security log about a replayed token or an idle sign-out. */
+    private readonly onEvent?: (event: 'session_reuse_detected' | 'session_idle_timeout', session: T) => Promise<unknown>,
   ) {}
 
   async create(ownerId: string, client: SessionClient): Promise<{ session: T; refreshToken: string }> {
@@ -71,6 +73,7 @@ export class RefreshSessionStore<T extends StoredSession> {
     const plan = planRotation(this.crypto, session, secret);
     if (plan.kind === 'reuse') {
       await this.revoke(session.id);
+      await this.onEvent?.('session_reuse_detected', session);
       throw AppException.unauthenticated();
     }
     await this.assertNotIdle(session);
@@ -145,6 +148,7 @@ export class RefreshSessionStore<T extends StoredSession> {
   private async assertNotIdle(session: T) {
     if (Date.now() - session.lastActiveAt.getTime() > this.idleMs) {
       await this.revoke(session.id);
+      await this.onEvent?.('session_idle_timeout', session);
       throw AppException.unauthenticated('You were signed out after a period of inactivity.');
     }
   }

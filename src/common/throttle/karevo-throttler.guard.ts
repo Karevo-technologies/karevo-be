@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ExecutionContext, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
@@ -6,10 +6,13 @@ import {
   InjectThrottlerOptions,
   InjectThrottlerStorage,
   ThrottlerGuard,
+  ThrottlerLimitDetail,
   ThrottlerModuleOptions,
   ThrottlerStorage,
 } from '@nestjs/throttler';
 import { Env } from '../../config/env';
+import { SecurityRealm } from '../../security/security-events';
+import { SecurityLogService } from '../../security/security-log.service';
 import { rateLimitKey, TokenClaims } from './rate-limit-key';
 
 /**
@@ -28,6 +31,7 @@ export class KarevoThrottlerGuard extends ThrottlerGuard {
     reflector: Reflector,
     private readonly jwt: JwtService,
     config: ConfigService<Env, true>,
+    private readonly security: SecurityLogService,
   ) {
     super(options, storageService, reflector);
     this.secrets = [undefined, config.get('JWT_ADMIN_SECRET', { infer: true })];
@@ -37,6 +41,23 @@ export class KarevoThrottlerGuard extends ThrottlerGuard {
     // The library's tracker is the IP, with IPv6 grouped by /64 so one network counts once.
     const ip = (await super.getTracker(req)) || 'unknown';
     return rateLimitKey(req, ip, (token) => this.claims(token));
+  }
+
+  /** Every request turned away by a limit goes to the security log: a burst of these is how guessing shows. */
+  protected override async throwThrottlingException(context: ExecutionContext, detail: ThrottlerLimitDetail): Promise<void> {
+    const path = context.switchToHttp().getRequest<{ path?: string }>().path ?? '';
+    const realm: SecurityRealm = path.includes('/org/') ? 'org' : path.includes('/admin/') ? 'admin' : 'patient';
+    const account = /^(user|org|admin):([0-9a-f-]{36})$/i.exec(detail.tracker);
+    const email = /\|email:(.+)$/.exec(detail.tracker)?.[1];
+    await this.security.record({
+      realm: account || email ? realm : 'system',
+      event: 'rate_limited',
+      outcome: 'blocked',
+      actorId: account?.[2],
+      email,
+      reason: `${detail.totalHits} requests, limit ${detail.limit} per ${Math.round(detail.ttl / 60_000)} min`,
+    });
+    return super.throwThrottlingException(context, detail);
   }
 
   /** The claims of a token signed with one of this API's secrets and not expired, else null. */

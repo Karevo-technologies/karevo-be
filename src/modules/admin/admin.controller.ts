@@ -39,11 +39,15 @@ import { ADMIN_SESSION, AdminRoles, ALL_ADMIN_ROLES, CurrentAdmin, RequestAdmin 
 import { AdminAuthService } from './admin-auth.service';
 import { AdminOrgsService } from './admin-orgs.service';
 import { AdminOversightService } from './admin-oversight.service';
+import { AdminSecurityService } from './admin-security.service';
 import { AdminTeamService } from './admin-team.service';
 import { AdminUsersService } from './admin-users.service';
 import {
   AcceptAdminInviteDto,
   AdminActionsQueryDto,
+  SecurityEventsQueryDto,
+  SecurityEventView,
+  SecuritySummaryView,
   AdminActionView,
   AdminAuthResponse,
   AdminChallengeResponse,
@@ -158,6 +162,7 @@ export class AdminController {
     private readonly orgs: AdminOrgsService,
     private readonly users: AdminUsersService,
     private readonly oversight: AdminOversightService,
+    private readonly securityLog: AdminSecurityService,
     private readonly team: AdminTeamService,
   ) {}
 
@@ -348,5 +353,20 @@ export class AdminController {
   @Throttle(LIMITS.adminAudit)
   adminActions(@Query() query: AdminActionsQueryDto): Promise<Page<AdminActionView>> {
     return this.oversight.adminActions(query);
+  }
+
+  /** Sign-ins, sign-outs, failed attempts and blocked requests for every realm (D-38). */
+  @Get('audit/security-events')
+  @AdminRoles('super_admin', 'compliance_officer')
+  @Throttle(LIMITS.adminAudit)
+  securityEvents(@CurrentAdmin() admin: RequestAdmin, @Query() query: SecurityEventsQueryDto): Promise<Page<SecurityEventView>> {
+    return this.securityLog.events(admin, query);
+  }
+
+  @Get('audit/security-summary')
+  @AdminRoles('super_admin', 'compliance_officer')
+  @Throttle(LIMITS.adminAudit)
+  securitySummary(): Promise<SecuritySummaryView> {
+    return this.securityLog.summary();
   }
 }
