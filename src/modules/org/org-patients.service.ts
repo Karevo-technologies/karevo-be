@@ -6,6 +6,9 @@ import { ErrorCode } from '../../common/errors/error-codes';
 import { CursorQueryDto, Page, pageArgs, toPage } from '../../common/pagination/pagination';
 import { CryptoService } from '../../crypto/crypto.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DownloadFile } from '../../common/http/send-file';
+import { ATTACHMENT_META, toRecordContent } from '../records/record-content';
+import { checkTemplateFields, findTemplate, renderFields, summariseFields } from '../records/record-templates';
 import {
   CreateConsentRequestDto,
   KAREVO_ID_MESSAGE,
@@ -22,9 +25,16 @@ import {
   VisitView,
 } from './dto/org.dto';
 import { ORG_SESSION, RequestOrgMember } from './org-context';
+import { cleanFileName, detectDocumentType, MAX_DOCUMENT_BYTES } from './org-documents';
+import type { DocumentFile } from './org-verification.service';
 
 type Tx = Prisma.TransactionClient;
-type RecordWithIssuer = HealthRecord & { issuedBy: Pick<Organisation, 'id' | 'name'> };
+type RecordWithIssuer = HealthRecord & {
+  issuedBy: Pick<Organisation, 'id' | 'name'>;
+  attachment: { fileName: string; mimeType: string; size: number } | null;
+};
+/** Uploading a file and encrypting it can outlast the default transaction time on a slow link. */
+const FILE_TX = { timeout: 60_000 };
 type ConsentWithRefs = ConsentRequest & {
   user: PatientRef;
   requestedBy: { id: string; name: string } | null;
@@ -240,7 +250,10 @@ export class OrgPatientsService {
     });
   }
 
-  async uploadRecord(me: RequestOrgMember, rawKarevoId: string, dto: UploadRecordDto): Promise<UploadedRecordView> {
+  async uploadRecord(me: RequestOrgMember, rawKarevoId: string, dto: UploadRecordDto, file?: DocumentFile): Promise<UploadedRecordView> {
+    // Check everything before touching the database.
+    const attachment = file ? this.readAttachment(file) : null;
+    const content = this.recordContent(dto, attachment?.fileName ?? null);
     const patient = await this.findPatient(rawKarevoId);
     const record = await this.prisma.$transaction(async (tx) => {
       const created = await tx.healthRecord.create({
@@ -248,20 +261,25 @@ export class OrgPatientsService {
           userId: patient.id,
           issuedById: me.orgId,
           uploadedByMemberId: me.id,
-          title: dto.title,
-          type: dto.type,
-          category: dto.category,
+          title: content.title,
+          type: content.type,
+          category: content.category,
           issuedDate: new Date(dto.issuedDate),
-          summary: dto.summary,
-          detailsEnc: this.crypto.encrypt(dto.details),
+          summary: content.summary,
+          detailsEnc: this.crypto.encrypt(content.details),
           notesEnc: dto.notes ? this.crypto.encrypt(dto.notes) : null,
+          templateKey: content.templateKey,
+          templateName: content.templateName,
+          fieldsEnc: content.fieldsEnc,
+          ...(attachment ? { attachment: { create: attachment } } : {}),
         },
         include: { issuedBy: { select: { name: true } }, uploadedBy: { select: { id: true, name: true } } },
       });
-      await this.activity.record(patient.id, 'create', `New record from ${created.issuedBy.name}: ${dto.title}`, { metadata: { recordId: created.id } }, tx);
-      await this.activity.recordOrg(me.orgId, me.id, 'Record Uploaded', `${dto.title} (${dto.type}) was uploaded for ${patient.karevoId}`, 'info', tx);
+      await this.activity.record(patient.id, 'create', `New record from ${created.issuedBy.name}: ${content.title}`, { metadata: { recordId: created.id } }, tx);
+      const how = attachment ? ' with a file' : '';
+      await this.activity.recordOrg(me.orgId, me.id, 'Record Uploaded', `${content.title} (${content.type}) was uploaded${how} for ${patient.karevoId}`, 'info', tx);
       return created;
-    });
+    }, attachment ? FILE_TX : undefined);
     return {
       id: record.id,
       title: record.title,
@@ -294,7 +312,90 @@ export class OrgPatientsService {
     }));
   }
 
+  /**
+   * A record's attached file. Same rule as reading the record: a live visit,
+   * or an active consent covering its category. The download is audited.
+   */
+  async recordAttachment(me: RequestOrgMember, recordId: string): Promise<DownloadFile> {
+    return this.prisma.$transaction(async (tx) => {
+      const record = await tx.healthRecord.findUnique({
+        where: { id: recordId },
+        include: { issuedBy: { select: { id: true, name: true } }, attachment: true, user: { select: { ...PATIENT_SELECT, deactivatedAt: true } } },
+      });
+      if (!record?.attachment || record.user.deactivatedAt) throw AppException.notFound('File');
+      const { name: orgName } = await tx.organisation.findUniqueOrThrow({ where: { id: me.orgId }, select: { name: true } });
+
+      let source: { via: 'consent' | 'visit'; consentId?: string; visitGrantId?: string } | null = null;
+      const visit = await this.activeVisit(tx, me.orgId, record.userId);
+      if (visit) source = { via: 'visit', visitGrantId: visit.id };
+      else {
+        const consents = await tx.consentRequest.findMany({
+          where: { orgId: me.orgId, userId: record.userId, status: 'active', expiresAt: { gt: new Date() } },
+        });
+        const consent = consents.find((c) => {
+          const covered = coveredCategories(c.scope);
+          return covered === null || covered.includes(record.category);
+        });
+        if (consent) source = { via: 'consent', consentId: consent.id };
+      }
+      if (!source) throw noAccess("You need an active consent, or a scan of the patient's visit QR, to open this file.");
+
+      const { attachment, user, ...rest } = record;
+      await this.audit(tx, me, orgName, user, [{ ...rest, attachment }], () => source);
+      return { fileName: attachment.fileName, mimeType: attachment.mimeType, data: this.crypto.decryptBytes(attachment.dataEnc) };
+    });
+  }
+
   // ---------- helpers ----------
+
+  /** The file's real type and size are checked here; the name is cleaned for display. */
+  private readAttachment(file: DocumentFile) {
+    if (!file.buffer?.length) throw AppException.validation({ file: 'Choose a file to attach.' });
+    if (file.buffer.length > MAX_DOCUMENT_BYTES) {
+      const message = 'That file is too big. The limit is 4 MB.';
+      throw new AppException(HttpStatus.PAYLOAD_TOO_LARGE, ErrorCode.VALIDATION_FAILED, message, { file: message });
+    }
+    const mimeType = detectDocumentType(file.buffer);
+    if (!mimeType) throw AppException.validation({ file: 'Attach a PDF, JPG or PNG file.' });
+    return { fileName: cleanFileName(file.originalname), mimeType, size: file.buffer.length, dataEnc: this.crypto.encryptBytes(file.buffer) };
+  }
+
+  /** What gets stored, from a template's fields or from free text (D-40). */
+  private recordContent(dto: UploadRecordDto, fileName: string | null) {
+    if (dto.templateKey) {
+      const template = findTemplate(dto.templateKey);
+      const fields = checkTemplateFields(template, dto.fields);
+      return {
+        title: dto.title ?? template.name,
+        type: template.type,
+        category: dto.category ?? template.category,
+        summary: dto.summary ?? summariseFields(template, fields),
+        details: renderFields(fields),
+        templateKey: template.key,
+        templateName: template.name,
+        fieldsEnc: this.crypto.encrypt(JSON.stringify(fields)),
+      };
+    }
+    if (dto.fields !== undefined) throw AppException.validation({ templateKey: 'Choose the template these fields belong to.' });
+
+    const errors: Record<string, string> = {};
+    if (!dto.title) errors.title = 'Add a title.';
+    if (!dto.type) errors.type = 'Choose a record type.';
+    if (!dto.category) errors.category = 'Choose a category.';
+    if (!dto.summary) errors.summary = 'Add a one-line summary.';
+    if (!dto.details && !fileName) errors.details = 'Add the details, or attach a file.';
+    if (Object.keys(errors).length) throw AppException.validation(errors);
+    return {
+      title: dto.title!,
+      type: dto.type!,
+      category: dto.category!,
+      summary: dto.summary!,
+      details: dto.details ?? `See the attached file: ${fileName}`,
+      templateKey: null,
+      templateName: null,
+      fieldsEnc: null,
+    };
+  }
 
   private async findPatient(rawKarevoId: string) {
     const karevoId = rawKarevoId.trim().toUpperCase();
@@ -317,7 +418,7 @@ export class OrgPatientsService {
     return tx.healthRecord.findMany({
       where: { userId, ...(categories ? { category: { in: categories } } : {}) },
       orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
-      include: { issuedBy: { select: { id: true, name: true } } },
+      include: { issuedBy: { select: { id: true, name: true } }, attachment: { select: ATTACHMENT_META } },
     });
   }
 
@@ -351,6 +452,7 @@ export class OrgPatientsService {
       details: this.crypto.decrypt(r.detailsEnc),
       notes: r.notesEnc ? this.crypto.decrypt(r.notesEnc) : null,
       receivedAt: r.receivedAt.toISOString(),
+      ...toRecordContent(r, this.crypto),
     };
   }
 

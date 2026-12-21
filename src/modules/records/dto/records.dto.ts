@@ -2,6 +2,7 @@ import { IsOptional, IsString, MaxLength } from 'class-validator';
 import { ShareCategory } from '@prisma/client';
 import { CursorQueryDto } from '../../../common/pagination/pagination';
 import { Trim } from '../../../common/validation/transforms';
+import { RecordContentView } from '../record-content';
 
 export class ListRecordsQueryDto extends CursorQueryDto {
   /** Free-text search over type, summary and issuer name */
@@ -29,4 +30,10 @@ export interface RecordView {
   /** Decrypted. Present on GET /records/:id only. */
   details?: string;
   receivedAt: string;
+}
+
+/** GET /records/:id: the record with its template fields and file (D-40). */
+export interface RecordDetailView extends RecordView, RecordContentView {
+  details: string;
+  title: string | null;
 }
