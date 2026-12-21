@@ -230,6 +230,7 @@ model Organisation {
   activity     OrgActivityEvent[]
   recordAccess RecordAccessEvent[]
   documents    OrgDocument[]
+  templates    OrgRecordTemplate[]
 
   @@index([status])
 }
@@ -292,6 +293,7 @@ model OrgMember {
   recordAccess    RecordAccessEvent[]
   activity        OrgActivityEvent[]
   documents       OrgDocument[]
+  templates       OrgRecordTemplate[]
 
   @@index([orgId, status])
 }
@@ -700,6 +702,24 @@ model SecurityEvent {
   @@index([actorId, occurredAt(sort: Desc)])
   @@index([emailHash, occurredAt(sort: Desc)])
   @@index([ip, occurredAt(sort: Desc)])
+}
+
+/// A record template an organisation built itself (D-41). Only the form: no patient data.
+model OrgRecordTemplate {
+  id          String        @id @default(uuid()) @db.Uuid
+  orgId       String        @db.Uuid
+  org         Organisation  @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  name        String
+  description String        @default("")
+  category    ShareCategory
+  /// TemplateField[]: checked and keyed by the API (org-templates.service.ts).
+  fields      Json
+  createdById String?       @db.Uuid
+  createdBy   OrgMember?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([orgId])
 }
 
 /// A file an organisation attached to a record: its own format of the record (D-40).

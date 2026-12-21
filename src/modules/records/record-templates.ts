@@ -24,6 +24,8 @@ export interface TemplateField {
 }
 
 export interface RecordTemplate {
+  /** Only on templates an organisation built itself (D-41) */
+  id?: string;
   key: string;
   name: string;
   description: string;
@@ -222,7 +224,10 @@ export const RECORD_TEMPLATES: RecordTemplate[] = [
 ];
 
 const BY_KEY = new Map(RECORD_TEMPLATES.map((t) => [t.key, t]));
-export const TEMPLATE_KEYS = RECORD_TEMPLATES.map((t) => t.key);
+/** An organisation's own template is addressed as "org:<id>" (D-41). */
+export const CUSTOM_TEMPLATE_PREFIX = 'org:';
+/** The shape of a template key. Whether it exists is checked when it is looked up. */
+export const TEMPLATE_KEY_REGEX = /^(?:[a-z_]{1,40}|org:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 export function findTemplate(key: string): RecordTemplate {
   const template = BY_KEY.get(key);
@@ -290,7 +295,11 @@ export function renderFields(fields: RecordFieldValue[]): string {
   return out.join('\n');
 }
 
-/** A one-line summary from the most telling fields, when staff don't write one. */
+/**
+ * A one-line summary from the most telling fields, when staff don't write one.
+ * An organisation's own template gives just its name: summaries aren't
+ * encrypted, and we can't know which of its fields are sensitive.
+ */
 export function summariseFields(template: RecordTemplate, fields: RecordFieldValue[]): string {
   const get = (key: string) => fields.find((x) => x.key === key)?.value.split('\n')[0];
   const parts: Record<string, (string | undefined)[]> = {

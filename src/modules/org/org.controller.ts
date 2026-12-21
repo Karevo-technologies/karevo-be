@@ -23,7 +23,7 @@ import { OrgDocumentType } from '@prisma/client';
 import type { Response } from 'express';
 import { sendFile } from '../../common/http/send-file';
 import { createValidationPipe } from '../../common/validation/validation';
-import { RECORD_TEMPLATES, RecordTemplate } from '../records/record-templates';
+import { RecordTemplate } from '../records/record-templates';
 import { UseRealm } from '../../common/auth/realm';
 import { AppException } from '../../common/errors/app.exception';
 import { CursorQueryDto, Page } from '../../common/pagination/pagination';
@@ -47,6 +47,7 @@ import {
   PatientLookupView,
   PatientRecordsView,
   RedeemVisitDto,
+  SaveRecordTemplateDto,
   UpdateOrgProfileDto,
   UploadedRecordView,
   UploadRecordDto,
@@ -56,6 +57,7 @@ import { CurrentMember, OrgRoles, RequestOrgMember, RequireVerifiedOrg } from '.
 import { OrgTwoFactorService } from './org-two-factor.service';
 import { MAX_DOCUMENT_BYTES } from './org-documents';
 import { OrgPatientsService } from './org-patients.service';
+import { OrgTemplatesService } from './org-templates.service';
 import { OrgService } from './org.service';
 import { DocumentFile, OrgVerificationService } from './org-verification.service';
 
@@ -201,7 +203,10 @@ export class OrgController {
 @RequireVerifiedOrg()
 @Controller('org')
 export class OrgPatientsController {
-  constructor(private readonly patients: OrgPatientsService) {}
+  constructor(
+    private readonly patients: OrgPatientsService,
+    private readonly templates: OrgTemplatesService,
+  ) {}
 
   @Get('patients/:karevoId')
   @Throttle(LIMITS.patientLookup)
@@ -223,10 +228,34 @@ export class OrgPatientsController {
     return this.patients.uploadRecord(me, karevoId, dto);
   }
 
-  /** The built-in record templates and their fields (D-40). */
+  /** The built-in record templates (D-40), then the organisation's own (D-41). */
   @Get('record-templates')
-  recordTemplates(): RecordTemplate[] {
-    return RECORD_TEMPLATES;
+  recordTemplates(@CurrentMember() me: RequestOrgMember): Promise<RecordTemplate[]> {
+    return this.templates.list(me);
+  }
+
+  @Post('record-templates')
+  @OrgRoles('admin')
+  createTemplate(@CurrentMember() me: RequestOrgMember, @Body() dto: SaveRecordTemplateDto): Promise<RecordTemplate> {
+    return this.templates.create(me, dto);
+  }
+
+  /** Replaces the template. Records already sent don't change. */
+  @Put('record-templates/:id')
+  @OrgRoles('admin')
+  updateTemplate(
+    @CurrentMember() me: RequestOrgMember,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SaveRecordTemplateDto,
+  ): Promise<RecordTemplate> {
+    return this.templates.update(me, id, dto);
+  }
+
+  @Delete('record-templates/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @OrgRoles('admin')
+  deleteTemplate(@CurrentMember() me: RequestOrgMember, @Param('id', ParseUUIDPipe) id: string): Promise<void> {
+    return this.templates.remove(me, id);
   }
 
   /**
