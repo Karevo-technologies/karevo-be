@@ -82,6 +82,8 @@ enum ShareCategory {
   vaccines
   scripts
   certificates
+  /// Consultation notes, check-ups and forms (D-40)
+  clinical
   full
 }
 
@@ -499,8 +501,13 @@ model HealthRecord {
   uploadedByMemberId String?       @db.Uuid
   uploadedBy         OrgMember?    @relation(fields: [uploadedByMemberId], references: [id], onDelete: SetNull)
   receivedAt         DateTime      @default(now())
+  /// The template it was filled from (D-40). `fieldsEnc` holds the filled fields with their labels, as encrypted JSON.
+  templateKey        String?
+  templateName       String?
+  fieldsEnc          String?
 
   accessEvents RecordAccessEvent[]
+  attachment   RecordAttachment?
 
   @@index([userId, receivedAt(sort: Desc)])
   @@index([userId, category])
@@ -693,4 +700,18 @@ model SecurityEvent {
   @@index([actorId, occurredAt(sort: Desc)])
   @@index([emailHash, occurredAt(sort: Desc)])
   @@index([ip, occurredAt(sort: Desc)])
+}
+
+/// A file an organisation attached to a record: its own format of the record (D-40).
+model RecordAttachment {
+  id        String       @id @default(uuid()) @db.Uuid
+  recordId  String       @unique @db.Uuid
+  record    HealthRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  fileName  String
+  /// Read from the file's contents, not from the uploader.
+  mimeType  String
+  size      Int
+  /// AES-256-GCM: iv | tag | ciphertext.
+  dataEnc   Bytes
+  createdAt DateTime     @default(now())
 }

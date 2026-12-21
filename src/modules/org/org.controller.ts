@@ -12,6 +12,7 @@ import {
   Post,
   Put,
   Query,
+  Res,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -19,7 +20,12 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { OrgDocumentType } from '@prisma/client';
+import type { Response } from 'express';
+import { sendFile } from '../../common/http/send-file';
+import { createValidationPipe } from '../../common/validation/validation';
+import { RECORD_TEMPLATES, RecordTemplate } from '../records/record-templates';
 import { UseRealm } from '../../common/auth/realm';
+import { AppException } from '../../common/errors/app.exception';
 import { CursorQueryDto, Page } from '../../common/pagination/pagination';
 import { LIMITS } from '../../common/throttle/limits';
 import {
@@ -215,6 +221,46 @@ export class OrgPatientsController {
     @Body() dto: UploadRecordDto,
   ): Promise<UploadedRecordView> {
     return this.patients.uploadRecord(me, karevoId, dto);
+  }
+
+  /** The built-in record templates and their fields (D-40). */
+  @Get('record-templates')
+  recordTemplates(): RecordTemplate[] {
+    return RECORD_TEMPLATES;
+  }
+
+  /**
+   * multipart/form-data: `file` (PDF, JPG or PNG, up to 4 MB) and `data`, the
+   * same JSON as POST /records. The organisation's own format of a record.
+   */
+  @Post('patients/:karevoId/records/file')
+  @Throttle(LIMITS.orgDocument)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 1, fieldSize: 64 * 1024 } }))
+  async uploadRecordWithFile(
+    @CurrentMember() me: RequestOrgMember,
+    @Param('karevoId') karevoId: string,
+    @UploadedFile() file: DocumentFile | undefined,
+    @Body('data') data: unknown,
+  ): Promise<UploadedRecordView> {
+    if (!file) throw AppException.validation({ file: 'Choose a file to attach.' });
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(typeof data === 'string' ? data : '');
+    } catch {
+      throw AppException.validation({ data: 'Send the record details as JSON in "data".' });
+    }
+    const dto = (await createValidationPipe().transform(parsed, { type: 'body', metatype: UploadRecordDto })) as UploadRecordDto;
+    return this.patients.uploadRecord(me, karevoId, dto, file);
+  }
+
+  /** A record's attached file. Needs a visit or consent, like the record; audited. */
+  @Get('records/:id/attachment')
+  async recordAttachment(
+    @CurrentMember() me: RequestOrgMember,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res() res: Response,
+  ): Promise<void> {
+    sendFile(res, await this.patients.recordAttachment(me, id));
   }
 
   @Get('records')

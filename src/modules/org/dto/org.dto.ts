@@ -9,6 +9,7 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   Length,
@@ -28,6 +29,8 @@ import {
 import { CursorQueryDto } from '../../../common/pagination/pagination';
 import { CONSENT_DAYS, PASSWORD_MESSAGE, PASSWORD_MIN } from '../../../common/validation/rules';
 import { NormalizeEmail, Trim } from '../../../common/validation/transforms';
+import { RecordContentView } from '../../records/record-content';
+import { TEMPLATE_KEYS } from '../../records/record-templates';
 
 /** A Karevo ID: KV- and three blocks of four random digits (docs/DECISIONS.md, D-35). */
 export const KAREVO_ID_REGEX = /^KV-\d{4}-\d{4}-\d{4}$/;
@@ -225,22 +228,36 @@ export class RedeemVisitDto {
   code: string;
 }
 
+/**
+ * A record in one of three shapes (D-40): a built-in template's fields
+ * (`templateKey` + `fields`), free text (`type`, `category`, `title`,
+ * `summary`, `details`), or the organisation's own file, sent as
+ * multipart to /records/file. A template record can carry a file too.
+ */
 export class UploadRecordDto {
-  @Trim() @IsString() @Length(2, 120) title: string;
+  /** Defaults to the template's name */
+  @IsOptional() @Trim() @IsString() @Length(2, 120) title?: string;
 
-  /** Display type, e.g. "Blood Test Result" */
-  @Trim() @IsString() @Length(2, 100) type: string;
+  /** Display type, e.g. "Blood Test Result". Set by the template when there is one. */
+  @IsOptional() @Trim() @IsString() @Length(2, 100) type?: string;
 
+  /** Defaults to the template's category */
+  @IsOptional()
   @IsIn(RECORD_CATEGORIES, { message: `category must be one of ${RECORD_CATEGORIES.join(', ')}` })
-  category: ShareCategory;
+  category?: ShareCategory;
 
   /** YYYY-MM-DD */
   @IsDateString({ strict: true })
   issuedDate: string;
 
-  @Trim() @IsString() @Length(2, 500) summary: string;
-  @IsString() @Length(1, 10_000) details: string;
+  /** Written from the template's main fields when left out */
+  @IsOptional() @Trim() @IsString() @Length(2, 500) summary?: string;
+  @IsOptional() @IsString() @Length(1, 10_000) details?: string;
   @IsOptional() @IsString() @MaxLength(2_000) notes?: string;
+
+  @IsOptional() @IsIn(TEMPLATE_KEYS, { message: 'Choose one of the record templates' }) templateKey?: string;
+  /** The template's fields, by key. Checked against the template in the service. */
+  @IsOptional() @IsObject() fields?: Record<string, unknown>;
 }
 
 // ---------- response shapes ----------
@@ -337,7 +354,7 @@ export interface OrgConsentView {
   note: string | null;
 }
 
-export interface OrgRecordView {
+export interface OrgRecordView extends RecordContentView {
   id: string;
   title: string | null;
   type: string;

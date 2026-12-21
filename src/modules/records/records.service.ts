@@ -5,7 +5,9 @@ import { AppException } from '../../common/errors/app.exception';
 import { Page, pageArgs, toPage } from '../../common/pagination/pagination';
 import { CryptoService } from '../../crypto/crypto.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { ListRecordsQueryDto, RecordView } from './dto/records.dto';
+import { DownloadFile } from '../../common/http/send-file';
+import { ListRecordsQueryDto, RecordDetailView, RecordView } from './dto/records.dto';
+import { ATTACHMENT_META, toRecordContent } from './record-content';
 
 @Injectable()
 export class RecordsService {
@@ -47,10 +49,10 @@ export class RecordsService {
     }));
   }
 
-  async get(me: RequestUser, id: string): Promise<RecordView> {
+  async get(me: RequestUser, id: string): Promise<RecordDetailView> {
     const record = await this.prisma.healthRecord.findFirst({
       where: { id, userId: me.id },
-      include: { issuedBy: { select: { id: true, name: true } } },
+      include: { issuedBy: { select: { id: true, name: true } }, attachment: { select: ATTACHMENT_META } },
     });
     if (!record) throw AppException.notFound('Record');
 
@@ -62,7 +64,16 @@ export class RecordsService {
       issuedDate: record.issuedDate.toISOString().slice(0, 10),
       summary: record.summary,
       details: this.crypto.decrypt(record.detailsEnc),
+      title: record.title,
       receivedAt: record.receivedAt.toISOString(),
+      ...toRecordContent(record, this.crypto),
     };
+  }
+
+  /** The file an organisation attached to one of your records. */
+  async attachment(me: RequestUser, id: string): Promise<DownloadFile> {
+    const file = await this.prisma.recordAttachment.findFirst({ where: { recordId: id, record: { userId: me.id } } });
+    if (!file) throw AppException.notFound('File');
+    return { fileName: file.fileName, mimeType: file.mimeType, data: this.crypto.decryptBytes(file.dataEnc) };
   }
 }

@@ -379,3 +379,14 @@ Staff can turn on authenticator-app codes (TOTP), the same kind patients (D-01) 
 - Every step goes to the security log (D-38) and to the organisation's Activity page.
 
 **Not done yet:** letting an organisation require two-factor for all its staff, and a way for Karevo to reset it for an organisation's only admin. Until then, clear `totpSecretEnc`, `totpConfirmedAt` and `twoFactorLastStep` for that member in the database, as for admins (D-23).
+### D-40 · Record templates and an organisation's own format · Decided 2026-12-22
+
+Organisations wanted to send records in familiar formats rather than one free-text box.
+
+- **Built-in templates** (`src/modules/records/record-templates.ts`): medical record, general check-up, medical certificate, record release form, patient information form, lab result, prescription, vaccination and allergy record. Each has its own fields, grouped in sections, with required fields, choices and dates checked by the API. `GET /org/record-templates` lists them.
+- **Stored with their labels.** The filled fields are kept as encrypted JSON with each label and section, so a record reads the same if its template changes later, and later custom templates can use the same storage. A plain-text copy is kept as the record's details, for data exports and older app versions.
+- **Own format:** an organisation can attach its own PDF, JPG or PNG (up to 4 MB) to a record, alone or with a template. The type is read from the file's bytes, the bytes are encrypted at rest like verification documents (D-36), and downloads are always attachments, never rendered by our origin. An organisation opening a file needs the same visit or consent as for the record, and the download is recorded as an access.
+- **New category, `clinical`** ("Clinical notes & forms") for consultations, check-ups and forms, which fit none of the existing categories. Patients share it like any other; `full` covers it.
+- **Patients** see the record as a formatted document with the sending organisation's name, and can print it or save it as a PDF.
+
+**Next:** templates an organisation builds itself, with its own fields.
