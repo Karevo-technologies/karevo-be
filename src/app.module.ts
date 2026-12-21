@@ -21,6 +21,7 @@ import { RecordsModule } from './modules/records/records.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { SharingModule } from './modules/sharing/sharing.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { SecurityModule } from './security/security.module';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { PrismaModule } from './prisma/prisma.module';
     ScheduleModule.forRoot(),
     PrismaModule,
     CryptoModule,
+    SecurityModule,
     ActivityModule,
     AuthModule,
     AccountModule,

@@ -17,6 +17,7 @@ import {
 } from 'class-validator';
 import { AccessVia, AdminRole, AdminStatus, ConsentStatus, NinStatus, OrgKind, OrgStatus, ShareCategory } from '@prisma/client';
 import { CursorQueryDto } from '../../../common/pagination/pagination';
+import { SECURITY_EVENTS } from '../../../security/security-events';
 import { NormalizeEmail, Trim } from '../../../common/validation/transforms';
 import { KAREVO_ID_MESSAGE, KAREVO_ID_REGEX } from '../../org/dto/org.dto';
 import { OrgDocumentView } from '../../org/dto/org.dto';
@@ -226,6 +227,50 @@ export class AdminActionsQueryDto extends CursorQueryDto {
   @IsOptional() @Trim() @IsString() @MaxLength(60) action?: string;
   @IsOptional() @Trim() @IsString() @MaxLength(40) targetType?: string;
   @IsOptional() @Trim() @IsString() @MaxLength(60) targetId?: string;
+}
+
+export class SecurityEventsQueryDto extends CursorQueryDto {
+  @IsOptional() @IsIn(['patient', 'org', 'admin', 'system']) realm?: string;
+  @IsOptional() @IsIn(SECURITY_EVENTS) event?: string;
+  @IsOptional() @IsIn(['success', 'failure', 'blocked']) outcome?: string;
+  /** Only failures and blocked requests. */
+  @IsOptional() @IsIn(['true']) problems?: string;
+  @IsOptional() @NormalizeEmail() @IsEmail() @MaxLength(254) email?: string;
+  @IsOptional() @Trim() @Matches(/^[0-9a-fA-F:.]{3,45}$/, { message: 'Enter an IP address' }) ip?: string;
+  @IsOptional() @IsUUID() actorId?: string;
+  @IsOptional() @IsDateString() from?: string;
+  @IsOptional() @IsDateString() to?: string;
+}
+
+export interface SecurityEventView {
+  id: string;
+  occurredAt: string;
+  realm: string;
+  event: string;
+  outcome: string;
+  /** The account the event is about: Karevo ID for patients, name for staff and admins. */
+  actor: { id: string; label: string; detail: string | null } | null;
+  emailHint: string | null;
+  ip: string | null;
+  forwardedFor: string | null;
+  device: string | null;
+  path: string | null;
+  reason: string | null;
+  sessionId: string | null;
+}
+
+export interface SecuritySummaryView {
+  since: string;
+  signIns: number;
+  failedSignIns: number;
+  rateLimited: number;
+  tokenReuse: number;
+  accessDenied: number;
+  passwordResets: number;
+  /** IPs with 5 or more failures in the period. */
+  flaggedIps: { ip: string; failures: number }[];
+  /** Addresses with 5 or more failed sign-in steps in the period. */
+  flaggedAccounts: { emailHint: string; failures: number }[];
 }
 
 export interface AdminActionView {

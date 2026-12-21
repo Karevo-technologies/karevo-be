@@ -4,6 +4,7 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { createValidationPipe } from './common/validation/validation';
 import { Env } from './config/env';
+import { requestContextMiddleware } from './security/request-context';
 
 /** HTTP-level setup shared by main.ts and the wiring tests. */
 export function configureApp(app: NestExpressApplication) {
@@ -13,6 +14,8 @@ export function configureApp(app: NestExpressApplication) {
   app.set('trust proxy', config.get('TRUST_PROXY', { infer: true }));
   app.use(helmet({ hsts: isProd ? { maxAge: 31_536_000, includeSubDomains: true } : false }));
   app.use(cookieParser());
+  // Lets the security log know where each request came from.
+  app.use(requestContextMiddleware);
   app.enableCors({
     origin: config.get('CORS_ORIGINS', { infer: true }),
     credentials: true,

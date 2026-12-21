@@ -4,6 +4,7 @@ import { AppException } from '../../common/errors/app.exception';
 import { ErrorCode } from '../../common/errors/error-codes';
 import { CursorQueryDto, Page, pageArgs, toPage } from '../../common/pagination/pagination';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SecurityLogService } from '../../security/security-log.service';
 import {
   InviteMemberDto,
   InviteResult,
@@ -30,6 +31,7 @@ export class OrgService {
     private readonly activity: ActivityService,
     private readonly invites: OrgInvitesService,
     private readonly sessions: OrgSessionService,
+    private readonly security: SecurityLogService,
   ) {}
 
   async getMe(me: RequestOrgMember): Promise<OrgMeView> {
@@ -122,6 +124,7 @@ export class OrgService {
       await this.activity.recordOrg(me.orgId, me.id, 'Member Removed', `${member.name} was removed`, 'info', tx);
     });
     await this.sessions.store.revokeAllFor(memberId);
+    await this.security.record({ realm: 'org', event: 'session_ended', outcome: 'success', actorId: memberId, orgId: me.orgId, reason: 'removed_from_team', metadata: { removedBy: me.id } });
   }
 
   async getSummary(me: RequestOrgMember): Promise<OrgSummaryView> {

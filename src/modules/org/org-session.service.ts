@@ -7,6 +7,7 @@ import { RefreshSessionStore, SessionDelegate } from '../../common/sessions/refr
 import { Env } from '../../config/env';
 import { CryptoService } from '../../crypto/crypto.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SecurityLogService } from '../../security/security-log.service';
 import { ClientContext, describeDevice } from '../auth/device';
 import { ORG_SESSION, OrgAccessTokenPayload, RequestOrgMember } from './org-context';
 
@@ -20,6 +21,7 @@ export class OrgSessionService {
     private readonly jwt: JwtService,
     crypto: CryptoService,
     config: ConfigService<Env, true>,
+    security: SecurityLogService,
   ) {
     this.accessTtl = config.get('JWT_ACCESS_TTL_SECONDS', { infer: true });
     this.store = new RefreshSessionStore<OrgSession>(
@@ -28,6 +30,7 @@ export class OrgSessionService {
       'memberId',
       ORG_SESSION.refreshTtlMs,
       ORG_SESSION.idleMs,
+      (event, session) => security.record({ realm: 'org', event, outcome: 'blocked', actorId: session.memberId, sessionId: session.id }),
     );
   }
 

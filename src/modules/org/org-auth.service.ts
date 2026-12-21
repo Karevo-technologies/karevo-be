@@ -5,6 +5,7 @@ import { AppException } from '../../common/errors/app.exception';
 import { CryptoService } from '../../crypto/crypto.service';
 import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SecurityLogService } from '../../security/security-log.service';
 import { ClientContext } from '../auth/device';
 import { EMAIL_CODE_MINUTES, EmailCodeService } from '../auth/email-codes';
 import { PasswordPolicyService } from '../auth/password-policy';
@@ -45,6 +46,7 @@ export class OrgAuthService {
     private readonly passwordPolicy: PasswordPolicyService,
     private readonly emailCodes: EmailCodeService,
     private readonly mail: MailService,
+    private readonly security: SecurityLogService,
   ) {}
 
   /**
@@ -94,6 +96,7 @@ export class OrgAuthService {
     });
 
     const { session, refreshToken } = await this.sessions.create(member.id, client);
+    await this.security.record({ realm: 'org', event: 'account_created', outcome: 'success', actorId: member.id, orgId: member.orgId, sessionId: session.id, reason: 'org_registered' });
     const tokens = await this.sessions.issueAccessToken(member.id, session.id);
     return { body: { ...tokens, me: { member: toMemberView(member), org: toOrgProfileView(member.org) } }, refreshToken };
   }
@@ -128,6 +131,7 @@ export class OrgAuthService {
     });
 
     const { session, refreshToken } = await this.sessions.create(result.id, client);
+    await this.security.record({ realm: 'org', event: 'account_created', outcome: 'success', actorId: result.id, orgId: result.orgId, sessionId: session.id, reason: 'invite_accepted' });
     const tokens = await this.sessions.issueAccessToken(result.id, session.id);
     return {
       body: { ...tokens, me: { member: toMemberView(result), org: toOrgProfileView(invite.member.org) } },
@@ -139,15 +143,27 @@ export class OrgAuthService {
     const member = await this.prisma.orgMember.findUnique({ where: { email: dto.email }, include: { org: true } });
     if (!member?.passwordHash) {
       await this.crypto.verifySecret(await this.getDummyHash(), dto.password);
+      await this.security.record({
+        realm: 'org',
+        event: 'sign_in_failed',
+        outcome: 'failure',
+        actorId: member?.id,
+        orgId: member?.orgId,
+        email: dto.email,
+        reason: member ? 'invite_not_accepted' : 'unknown_account',
+      });
       throw AppException.invalidCredentials();
     }
 
     const ok = await this.crypto.verifySecret(member.passwordHash, dto.password);
     if (!ok || member.status !== 'active' || BLOCKED_ORG_STATUSES.includes(member.org.status)) {
+      const reason = !ok ? 'wrong_password' : member.status !== 'active' ? `member_${member.status}` : `org_${member.org.status}`;
+      await this.security.record({ realm: 'org', event: 'sign_in_failed', outcome: 'failure', actorId: member.id, orgId: member.orgId, email: dto.email, reason });
       throw AppException.invalidCredentials();
     }
 
     const { session, refreshToken } = await this.sessions.create(member.id, client);
+    await this.security.record({ realm: 'org', event: 'sign_in', outcome: 'success', actorId: member.id, orgId: member.orgId, sessionId: session.id, reason: 'password' });
     const tokens = await this.sessions.issueAccessToken(member.id, session.id);
     return { body: { ...tokens, me: { member: toMemberView(member), org: toOrgProfileView(member.org) } }, refreshToken };
   }
@@ -163,7 +179,9 @@ export class OrgAuthService {
   }
 
   async logout(refreshToken: string | undefined) {
-    if (refreshToken) await this.sessions.store.revokeByToken(refreshToken);
+    if (!refreshToken) return;
+    const session = await this.sessions.store.revokeByToken(refreshToken);
+    if (session) await this.security.record({ realm: 'org', event: 'sign_out', outcome: 'success', actorId: session.memberId, sessionId: session.id });
   }
 
   /**
@@ -175,7 +193,9 @@ export class OrgAuthService {
       where: { email: dto.email },
       include: { org: { select: { status: true } } },
     });
-    if (!member || member.status !== 'active' || BLOCKED_ORG_STATUSES.includes(member.org.status)) return;
+    const blocked = !member ? 'unknown_account' : member.status !== 'active' ? `member_${member.status}` : BLOCKED_ORG_STATUSES.includes(member.org.status) ? `org_${member.org.status}` : null;
+    await this.security.record({ realm: 'org', event: 'password_reset_requested', outcome: 'success', actorId: member?.id, orgId: member?.orgId, email: dto.email, reason: blocked });
+    if (!member || blocked) return;
     this.mail.sendInBackground('organisation password reset', () => this.emailResetLink(member));
   }
 
@@ -215,9 +235,17 @@ export class OrgAuthService {
       include: { member: { include: { org: { select: { status: true } } } } },
     });
     const now = new Date();
-    if (!reset || reset.usedAt || reset.expiresAt <= now) throw invalidLink();
+    const failed = (reason: string) =>
+      this.security.record({ realm: 'org', event: 'password_reset_failed', outcome: 'failure', actorId: reset?.memberId, orgId: reset?.member.orgId, reason });
+    if (!reset || reset.usedAt || reset.expiresAt <= now) {
+      await failed(!reset ? 'unknown_link' : 'used_or_expired_link');
+      throw invalidLink();
+    }
     const { member } = reset;
-    if (member.status !== 'active' || BLOCKED_ORG_STATUSES.includes(member.org.status)) throw invalidLink();
+    if (member.status !== 'active' || BLOCKED_ORG_STATUSES.includes(member.org.status)) {
+      await failed('account_not_active');
+      throw invalidLink();
+    }
 
     if (await this.passwordPolicy.isBreached(dto.newPassword)) {
       throw AppException.validation({ newPassword: 'This password is too common. Choose another.' });
@@ -237,6 +265,7 @@ export class OrgAuthService {
 
       await tx.orgSession.updateMany({ where: { memberId: member.id, revokedAt: null }, data: { revokedAt: now } });
       await this.activity.recordOrg(member.orgId, member.id, 'Password Reset', `${member.name} reset their password`, 'info', tx);
+      await this.security.record({ realm: 'org', event: 'password_reset_completed', outcome: 'success', actorId: member.id, orgId: member.orgId }, tx);
     });
 
     this.mail.sendInBackground('organisation password changed', () => this.mail.sendOrgPasswordChanged(member.email, member.name));

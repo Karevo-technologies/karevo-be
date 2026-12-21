@@ -94,6 +94,7 @@ async function setup(userOverrides: Record<string, unknown> = {}) {
     assertSignupToken: jest.fn(async () => undefined),
     spendSignupToken: jest.fn(async () => undefined),
   };
+  const security = { record: jest.fn() };
   return {
     service: new AuthService(
       prisma as PrismaService,
@@ -105,7 +106,9 @@ async function setup(userOverrides: Record<string, unknown> = {}) {
       passwordPolicy,
       google as unknown as GoogleIdentityService,
       emailCodes as unknown as EmailCodeService,
+      security as never,
     ),
+    security,
     prisma,
     sessions,
     activity,

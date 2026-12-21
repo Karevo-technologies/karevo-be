@@ -40,11 +40,12 @@ async function setup(overrides: Record<string, unknown> = {}) {
     },
   };
   const jwt = new JwtService({});
-  const sessions = new AdminSessionService(prisma as PrismaService, jwt, crypto, config as never);
+  const security = { record: jest.fn() };
+  const sessions = new AdminSessionService(prisma as PrismaService, jwt, crypto, config as never, security as never);
   jest.spyOn(sessions, 'create').mockResolvedValue({ session: { id: 'sess-1' } as never, refreshToken: 'sess-1.secret' });
   const audit = { log: jest.fn() };
-  const service = new AdminAuthService(prisma as PrismaService, crypto, sessions, audit as unknown as AdminAuditService);
-  return { service, prisma, audit, crypto, admin, jwt };
+  const service = new AdminAuthService(prisma as PrismaService, crypto, sessions, audit as unknown as AdminAuditService, security as never);
+  return { service, prisma, audit, crypto, admin, jwt, security };
 }
 
 describe('AdminAuthService', () => {

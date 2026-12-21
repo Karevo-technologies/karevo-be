@@ -4,6 +4,7 @@ import { AppException } from '../../common/errors/app.exception';
 import { CryptoService } from '../../crypto/crypto.service';
 import { generateTotpSecret, matchTotpStep } from '../../crypto/totp';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SecurityLogService } from '../../security/security-log.service';
 import { ClientContext, describeDevice } from '../auth/device';
 import { ADMIN_SESSION } from './admin-context';
 import { AdminAuditService } from './admin-audit.service';
@@ -34,16 +35,19 @@ export class AdminAuthService {
     private readonly crypto: CryptoService,
     private readonly sessions: AdminSessionService,
     private readonly audit: AdminAuditService,
+    private readonly security: SecurityLogService,
   ) {}
 
   async login(dto: AdminLoginDto): Promise<AdminChallengeResponse> {
     const admin = await this.prisma.adminUser.findUnique({ where: { email: dto.email } });
     if (!admin) {
       await this.crypto.verifySecret(await this.getDummyHash(), dto.password);
+      await this.security.record({ realm: 'admin', event: 'sign_in_failed', outcome: 'failure', email: dto.email, reason: 'unknown_account' });
       throw AppException.invalidCredentials();
     }
     const ok = await this.crypto.verifySecret(admin.passwordHash, dto.password);
     if (!ok || admin.status !== 'active') {
+      await this.security.record({ realm: 'admin', event: 'sign_in_failed', outcome: 'failure', actorId: admin.id, email: dto.email, reason: !ok ? 'wrong_password' : `admin_${admin.status}` });
       await this.audit.log(admin.id, { action: 'admin.sign_in_failed', targetType: 'admin', targetId: admin.id, reasonCode: 'auth' });
       throw AppException.invalidCredentials();
     }
@@ -94,11 +98,13 @@ export class AdminAuthService {
         })
       ).count === 1;
     if (!accepted) {
+      await this.security.record({ realm: 'admin', event: 'mfa_failed', outcome: 'failure', actorId: admin.id, reason: step === null ? 'wrong_code' : 'reused_code' });
       await this.audit.log(admin.id, { action: 'admin.sign_in_failed', targetType: 'admin', targetId: admin.id, reasonCode: 'auth', note: 'Wrong or reused MFA code' });
       throw AppException.invalidCredentials();
     }
 
     const { session, refreshToken } = await this.sessions.create(admin.id, client);
+    await this.security.record({ realm: 'admin', event: 'sign_in', outcome: 'success', actorId: admin.id, sessionId: session.id, reason: admin.totpConfirmedAt ? 'password_and_mfa' : 'first_sign_in_mfa_setup' });
     await this.audit.log(admin.id, {
       action: admin.totpConfirmedAt ? 'admin.sign_in' : 'admin.mfa_setup',
       targetType: 'admin',
@@ -119,7 +125,9 @@ export class AdminAuthService {
   }
 
   async logout(refreshToken: string | undefined) {
-    if (refreshToken) await this.sessions.store.revokeByToken(refreshToken);
+    if (!refreshToken) return;
+    const session = await this.sessions.store.revokeByToken(refreshToken);
+    if (session) await this.security.record({ realm: 'admin', event: 'sign_out', outcome: 'success', actorId: session.adminId, sessionId: session.id });
   }
 
   async me(adminId: string): Promise<AdminView> {

@@ -653,3 +653,39 @@ model DataExportJob {
   requestedAt DateTime     @default(now())
   completedAt DateTime?
 }
+
+/// The security log (docs/DECISIONS.md, D-38): sign-ins, sign-outs, failed attempts and blocked
+/// requests for every realm. Append-only in the database. No foreign keys, so entries outlive accounts.
+model SecurityEvent {
+  id           String   @id @default(uuid()) @db.Uuid
+  occurredAt   DateTime @default(now())
+  /// patient | org | admin | system
+  realm        String
+  /// One of SECURITY_EVENTS (src/security/security-events.ts)
+  event        String
+  /// success | failure | blocked
+  outcome      String
+  actorId      String?  @db.Uuid
+  orgId        String?  @db.Uuid
+  sessionId    String?  @db.Uuid
+  /// HMAC (BLIND_INDEX_KEY) of the address involved, for exact lookups only.
+  emailHash    String?
+  /// e.g. "ad***@clinic.com"
+  emailHint    String?
+  ip           String?
+  /// Raw X-Forwarded-For; its first entries are written by the client, so treat them as a lead.
+  forwardedFor String?
+  userAgent    String?
+  device       String?
+  method       String?
+  path         String?
+  reason       String?
+  metadata     Json?
+
+  @@index([occurredAt(sort: Desc)])
+  @@index([realm, event, occurredAt(sort: Desc)])
+  @@index([outcome, occurredAt(sort: Desc)])
+  @@index([actorId, occurredAt(sort: Desc)])
+  @@index([emailHash, occurredAt(sort: Desc)])
+  @@index([ip, occurredAt(sort: Desc)])
+}

@@ -6,6 +6,7 @@ import { toUserView } from '../../common/presenters/user.presenter';
 import { CryptoService } from '../../crypto/crypto.service';
 import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SecurityLogService } from '../../security/security-log.service';
 import { ClientContext, describeDevice } from './device';
 import { User } from '@prisma/client';
 import {
@@ -57,6 +58,7 @@ export class AuthService {
     private readonly passwordPolicy: PasswordPolicyService,
     private readonly google: GoogleIdentityService,
     private readonly emailCodes: EmailCodeService,
+    private readonly security: SecurityLogService,
   ) {}
 
   /**
@@ -136,6 +138,7 @@ export class AuthService {
 
     if (!user) {
       await this.crypto.verifySecret(await this.getDummyHash(), dto.password);
+      await this.security.record({ realm: 'patient', event: 'sign_in_failed', outcome: 'failure', email: dto.email, reason: 'unknown_account' });
       throw AppException.invalidCredentials();
     }
 
@@ -187,12 +190,16 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({ where: { googleSub: google.sub } });
     if (user) {
-      if (user.deactivatedAt) throw AppException.invalidCredentials();
+      if (user.deactivatedAt) {
+        await this.security.record({ realm: 'patient', event: 'sign_in_failed', outcome: 'failure', actorId: user.id, reason: 'deactivated' });
+        throw AppException.invalidCredentials();
+      }
       return this.signIn(user, client, 'Signed in with Google');
     }
 
     const sameEmail = await this.prisma.user.findUnique({ where: { email: google.email }, select: { id: true } });
     if (sameEmail) {
+      await this.security.record({ realm: 'patient', event: 'sign_in_failed', outcome: 'failure', actorId: sameEmail.id, email: google.email, reason: 'google_email_has_password_account' });
       throw AppException.conflict(
         'An account with this email already exists. Sign in with your email and password, or reset your password.',
       );
@@ -336,6 +343,14 @@ export class AuthService {
    */
   async forgotPassword(dto: ForgotPasswordDto): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
+    await this.security.record({
+      realm: 'patient',
+      event: 'password_reset_requested',
+      outcome: 'success',
+      actorId: user?.id,
+      email: dto.email,
+      reason: !user ? 'unknown_account' : user.deactivatedAt ? 'deactivated' : null,
+    });
     if (!user || user.deactivatedAt) return;
     this.mail.sendInBackground('password reset', () => this.emailResetLink(user));
   }
@@ -387,6 +402,7 @@ export class AuthService {
     const now = new Date();
     const invalidLink = () => AppException.validation({ token: 'Invalid or expired password reset link' });
     if (!resetToken || resetToken.usedAt || resetToken.expiresAt <= now || resetToken.user.deactivatedAt) {
+      await this.security.record({ realm: 'patient', event: 'password_reset_failed', outcome: 'failure', actorId: resetToken?.userId, reason: !resetToken ? 'unknown_link' : 'used_or_expired_link' });
       throw invalidLink();
     }
 

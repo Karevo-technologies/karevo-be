@@ -4,6 +4,7 @@ import { randomInt } from 'crypto';
 import { AppException } from '../../common/errors/app.exception';
 import { ErrorCode } from '../../common/errors/error-codes';
 import { CryptoService } from '../../crypto/crypto.service';
+import { SecurityLogService } from '../../security/security-log.service';
 import { PrismaService } from '../../prisma/prisma.service';
 
 const MINUTE = 60_000;
@@ -49,6 +50,7 @@ export class EmailCodeService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly crypto: CryptoService,
+    private readonly security: SecurityLogService,
   ) {}
 
   /**
@@ -174,6 +176,14 @@ export class EmailCodeService {
 
     if (!this.crypto.safeEqual(row.codeHash, this.hash(purpose, email, code))) {
       const left = EMAIL_CODE_GUESSES - (row.attempts + 1);
+      await this.security.record({
+        realm: purpose === 'org_signup' ? 'org' : 'patient',
+        event: 'email_code_failed',
+        outcome: left > 0 ? 'failure' : 'blocked',
+        actorId: row.userId,
+        email,
+        reason: left > 0 ? purpose : `${purpose}:out_of_guesses`,
+      });
       if (left > 0) {
         throw AppException.validation({ code: `That code isn't right. ${left} ${left === 1 ? 'try' : 'tries'} left.` });
       }

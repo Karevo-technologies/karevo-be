@@ -20,6 +20,7 @@ async function setup() {
     new Reflector(),
     jwt,
     new ConfigService({ JWT_ADMIN_SECRET: ADMIN_SECRET }) as never,
+    { record: jest.fn() } as never,
   );
   await guard.onModuleInit();
   const tracker = (req: Record<string, unknown>) =>

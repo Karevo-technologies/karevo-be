@@ -63,7 +63,8 @@ function setup() {
     }) as never,
   );
   const { prisma, rows } = fakeDb();
-  return { codes: new EmailCodeService(prisma as PrismaService, crypto), prisma, rows };
+  const security = { record: jest.fn() };
+  return { codes: new EmailCodeService(prisma as PrismaService, crypto, security as never), prisma, rows, security };
 }
 
 async function failure(p: Promise<unknown>) {

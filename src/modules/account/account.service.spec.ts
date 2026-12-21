@@ -15,6 +15,7 @@ describe('AccountService', () => {
   let activity: any;
   let google: { identityFromCode: jest.Mock };
   let mail: { sendInBackground: jest.Mock; sendPasswordChanged: jest.Mock };
+  let security: { record: jest.Mock };
 
   const me = { id: 'user-1', sessionId: 'sess-1', ninStatus: 'verified' as const };
 
@@ -51,6 +52,7 @@ describe('AccountService', () => {
     };
     google = { identityFromCode: jest.fn() };
     mail = { sendInBackground: jest.fn(), sendPasswordChanged: jest.fn() };
+    security = { record: jest.fn() };
     service = new AccountService(
       prisma as PrismaService,
       crypto as CryptoService,
@@ -58,6 +60,7 @@ describe('AccountService', () => {
       { isBreached: jest.fn(async () => false) } as unknown as PasswordPolicyService,
       google as unknown as GoogleIdentityService,
       mail as unknown as MailService,
+      security as never,
     );
   });
 

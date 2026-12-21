@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { ActivityKind, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { fromPatientActivity } from '../security/security-events';
+import { SecurityLogService } from '../security/security-log.service';
 
 export interface ActivityContext {
   device?: string | null;
@@ -20,9 +22,15 @@ export type OrgActivityStatus = 'pending' | 'approved' | 'declined' | 'viewed' |
  */
 @Injectable()
 export class ActivityService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly security: SecurityLogService,
+  ) {}
 
-  record(userId: string, kind: ActivityKind, event: string, ctx: ActivityContext = {}, db: Db = this.prisma) {
+  /** Security events (sign-ins, password changes…) also go to the security log, in the same transaction. */
+  async record(userId: string, kind: ActivityKind, event: string, ctx: ActivityContext = {}, db: Db = this.prisma) {
+    const security = kind === 'consent' ? null : fromPatientActivity(event);
+    if (security) await this.security.record({ realm: 'patient', actorId: userId, ...security }, db);
     return db.activityEvent.create({
       data: {
         userId,

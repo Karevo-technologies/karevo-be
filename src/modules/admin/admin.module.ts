@@ -7,6 +7,7 @@ import { AdminAuthGuard } from './admin-auth.guard';
 import { AdminAuthService } from './admin-auth.service';
 import { AdminOrgsService } from './admin-orgs.service';
 import { AdminOversightService } from './admin-oversight.service';
+import { AdminSecurityService } from './admin-security.service';
 import { AdminSessionService } from './admin-session.service';
 import { AdminTeamService } from './admin-team.service';
 import { AdminUsersService } from './admin-users.service';
@@ -22,6 +23,7 @@ import { AdminUsersService } from './admin-users.service';
     AdminOrgsService,
     AdminUsersService,
     AdminOversightService,
+    AdminSecurityService,
     AdminTeamService,
     { provide: APP_GUARD, useClass: AdminAuthGuard },
   ],
