@@ -31,6 +31,7 @@ import {
   readRealmCookie,
   setRealmCookie,
 } from '../../common/sessions/realm-cookie';
+import { endsSession } from '../../common/sessions/refresh-rotation';
 import { LIMITS } from '../../common/throttle/limits';
 import { Env } from '../../config/env';
 import { clientContext } from '../auth/device';
@@ -127,7 +128,7 @@ export class AdminAuthController {
       setRealmCookie(res, ADMIN_COOKIE, refreshToken, this.cookieSecure, ADMIN_SESSION.refreshTtlMs);
       return body;
     } catch (err) {
-      clearRealmCookie(res, ADMIN_COOKIE, this.cookieSecure);
+      if (endsSession(err)) clearRealmCookie(res, ADMIN_COOKIE, this.cookieSecure);
       throw err;
     }
   }

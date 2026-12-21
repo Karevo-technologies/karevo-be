@@ -1,10 +1,13 @@
 import { AppException } from '../errors/app.exception';
 import { CryptoService } from '../../crypto/crypto.service';
+import { belongsToSession, planRotation } from './refresh-rotation';
 
 /** Columns every realm's session table shares (OrgSession, AdminSession). */
 export interface StoredSession {
   id: string;
   refreshTokenHash: string;
+  previousTokenHash: string | null;
+  rotatedAt: Date | null;
   deviceName: string;
   lastActiveAt: Date;
   expiresAt: Date;
@@ -33,7 +36,7 @@ const UUID = /^[0-9a-f-]{36}$/i;
  * Refresh-token sessions for the organisation and admin realms, with the same
  * rules as the patient SessionService (docs/DECISIONS.md D-12, D-13): the
  * token is `<sessionId>.<secret>`, only a SHA-256 of the secret is stored, the
- * secret rotates on every refresh, and replaying an old secret revokes the session.
+ * secret rotates on refresh, and replaying an old secret revokes the session.
  */
 export class RefreshSessionStore<T extends StoredSession> {
   constructor(
@@ -60,27 +63,38 @@ export class RefreshSessionStore<T extends StoredSession> {
     return { session, refreshToken: `${session.id}.${secret}` };
   }
 
-  async rotate(refreshToken: string): Promise<{ session: T; refreshToken: string }> {
+  async rotate(refreshToken: string, retry = true): Promise<{ session: T; refreshToken: string }> {
     const { sessionId, secret } = this.parse(refreshToken);
     const session = await this.delegate().findUnique({ where: { id: sessionId } });
     if (!session || session.revokedAt || session.expiresAt <= new Date()) throw AppException.unauthenticated();
 
-    if (!this.crypto.safeEqual(session.refreshTokenHash, this.crypto.sha256(secret))) {
+    const plan = planRotation(this.crypto, session, secret);
+    if (plan.kind === 'reuse') {
       await this.revoke(session.id);
       throw AppException.unauthenticated();
     }
     await this.assertNotIdle(session);
 
-    const nextSecret = this.crypto.randomToken();
-    const updated = await this.delegate().update({
-      where: { id: session.id },
+    const now = new Date();
+    const next = plan.kind === 'rotate' ? plan.nextSecret : plan.secret;
+    // Conditional: a refresh at the same moment, or a sign-out, may have got there first.
+    const { count } = await this.delegate().updateMany({
+      where: { id: session.id, refreshTokenHash: session.refreshTokenHash, revokedAt: null },
       data: {
-        refreshTokenHash: this.crypto.sha256(nextSecret),
-        lastActiveAt: new Date(),
-        expiresAt: new Date(Date.now() + this.ttlMs),
+        lastActiveAt: now,
+        expiresAt: new Date(now.getTime() + this.ttlMs),
+        ...(plan.kind === 'rotate' && {
+          refreshTokenHash: this.crypto.sha256(next),
+          previousTokenHash: session.refreshTokenHash,
+          rotatedAt: now,
+        }),
       },
     });
-    return { session: updated, refreshToken: `${updated.id}.${nextSecret}` };
+    if (count === 0) {
+      if (retry) return this.rotate(refreshToken, false);
+      throw AppException.unauthenticated();
+    }
+    return { session, refreshToken: `${session.id}.${next}` };
   }
 
   /** Revokes the session behind a refresh token. Silently ignores unknown tokens. */
@@ -93,7 +107,7 @@ export class RefreshSessionStore<T extends StoredSession> {
     }
     const session = await this.delegate().findUnique({ where: { id: parsed.sessionId } });
     if (!session || session.revokedAt) return null;
-    if (!this.crypto.safeEqual(session.refreshTokenHash, this.crypto.sha256(parsed.secret))) return null;
+    if (!belongsToSession(this.crypto, session, parsed.secret)) return null;
     return this.revoke(session.id);
   }
 

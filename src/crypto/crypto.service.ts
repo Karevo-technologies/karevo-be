@@ -73,6 +73,14 @@ export class CryptoService {
     return createHmac('sha256', this.indexKey).update(value).digest('hex');
   }
 
+  /**
+   * The refresh secret that follows `secret` in a session. Derived, so repeating a
+   * refresh gives the same answer (D-13); without the key it can't be worked out.
+   */
+  nextRefreshSecret(sessionId: string, secret: string): string {
+    return createHmac('sha256', this.indexKey).update(`refresh-token:${sessionId}:${secret}`).digest('base64url');
+  }
+
   /** For high-entropy secrets (refresh and reset tokens), where Argon2 adds nothing. */
   sha256(value: string): string {
     return createHash('sha256').update(value).digest('hex');

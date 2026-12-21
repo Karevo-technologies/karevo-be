@@ -6,6 +6,7 @@ import { Request, Response } from 'express';
 import { Public } from '../../common/auth/decorators';
 import { AppException } from '../../common/errors/app.exception';
 import { ErrorCode } from '../../common/errors/error-codes';
+import { endsSession } from '../../common/sessions/refresh-rotation';
 import { LIMITS } from '../../common/throttle/limits';
 import { Env } from '../../config/env';
 import { AuthService } from './auth.service';
@@ -161,7 +162,7 @@ export class AuthController {
       this.setCookie(res, refreshToken);
       return body;
     } catch (err) {
-      clearRefreshCookie(res, this.cookieSecure);
+      if (endsSession(err)) clearRefreshCookie(res, this.cookieSecure);
       throw err;
     }
   }

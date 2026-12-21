@@ -14,16 +14,19 @@ import {
   readRealmCookie,
   setRealmCookie,
 } from '../../common/sessions/realm-cookie';
+import { endsSession } from '../../common/sessions/refresh-rotation';
 import { LIMITS } from '../../common/throttle/limits';
 import { Env } from '../../config/env';
 import { clientContext } from '../auth/device';
 import {
   AcceptInviteDto,
   ConfirmOrgSignupDto,
+  ForgotOrgPasswordDto,
   OrgAuthResponse,
   OrgLoginDto,
   OrgSignupTokenResponse,
   RegisterOrgDto,
+  ResetOrgPasswordDto,
   StartOrgSignupDto,
 } from './dto/org.dto';
 import { ORG_SESSION } from './org-context';
@@ -98,6 +101,21 @@ export class OrgAuthController {
     return body;
   }
 
+  /** Always 202 with no body, whether or not the address has an account (D-37). */
+  @Post('password/forgot')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @Throttle(LIMITS.passwordReset)
+  forgotPassword(@Body() dto: ForgotOrgPasswordDto): Promise<void> {
+    return this.auth.forgotPassword(dto);
+  }
+
+  @Post('password/reset')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Throttle(LIMITS.passwordReset)
+  resetPassword(@Body() dto: ResetOrgPasswordDto): Promise<void> {
+    return this.auth.resetPassword(dto);
+  }
+
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
@@ -109,7 +127,7 @@ export class OrgAuthController {
       setRealmCookie(res, ORG_COOKIE, refreshToken, this.cookieSecure, ORG_SESSION.refreshTtlMs);
       return body;
     } catch (err) {
-      clearRealmCookie(res, ORG_COOKIE, this.cookieSecure);
+      if (endsSession(err)) clearRealmCookie(res, ORG_COOKIE, this.cookieSecure);
       throw err;
     }
   }

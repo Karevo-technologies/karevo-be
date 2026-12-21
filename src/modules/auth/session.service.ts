@@ -5,6 +5,7 @@ import { Prisma, Session } from '@prisma/client';
 import { ActivityService } from '../../activity/activity.service';
 import { AppException } from '../../common/errors/app.exception';
 import { AccessTokenPayload, RequestUser } from '../../common/auth/request-user';
+import { belongsToSession, planRotation } from '../../common/sessions/refresh-rotation';
 import { Env } from '../../config/env';
 import { CryptoService } from '../../crypto/crypto.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -17,7 +18,7 @@ const TOUCH_INTERVAL_MS = 60_000;
 /**
  * Sessions are refresh-token families (spec: "Each refresh token is one row in
  * sessions"). The refresh token is `<sessionId>.<secret>`; only a SHA-256 of
- * the secret is stored, and it changes on every refresh.
+ * the secret is stored, and it changes on refresh (at most once a minute, D-13).
  */
 @Injectable()
 export class SessionService {
@@ -70,9 +71,10 @@ export class SessionService {
 
   /**
    * Validates and rotates a refresh token. A valid session id with the wrong
-   * secret means an old token was replayed, so the whole session is revoked.
+   * secret means an old token was replayed, so the whole session is revoked,
+   * unless it was replaced under a minute ago (a reload can lose the new one).
    */
-  async rotate(refreshToken: string): Promise<{ session: Session; refreshToken: string }> {
+  async rotate(refreshToken: string, retry = true): Promise<{ session: Session; refreshToken: string }> {
     const { sessionId, secret } = this.parse(refreshToken);
     const session = await this.prisma.session.findUnique({
       where: { id: sessionId },
@@ -82,7 +84,8 @@ export class SessionService {
       throw AppException.unauthenticated();
     }
 
-    if (!this.crypto.safeEqual(session.refreshTokenHash, this.crypto.sha256(secret))) {
+    const plan = planRotation(this.crypto, session, secret);
+    if (plan.kind === 'reuse') {
       await this.revoke(session.id);
       await this.activity.record(session.userId, 'auth', 'Session ended: refresh token reuse detected', {
         device: session.deviceName,
@@ -93,16 +96,26 @@ export class SessionService {
 
     await this.assertNotIdle(session, session.user.preferences?.autoSignOutMinutes);
 
-    const nextSecret = this.crypto.randomToken();
-    const updated = await this.prisma.session.update({
-      where: { id: session.id },
+    const now = new Date();
+    const next = plan.kind === 'rotate' ? plan.nextSecret : plan.secret;
+    // Conditional: a refresh at the same moment, or a sign-out, may have got there first.
+    const { count } = await this.prisma.session.updateMany({
+      where: { id: session.id, refreshTokenHash: session.refreshTokenHash, revokedAt: null },
       data: {
-        refreshTokenHash: this.crypto.sha256(nextSecret),
-        lastActiveAt: new Date(),
+        lastActiveAt: now,
         expiresAt: this.refreshExpiry(),
+        ...(plan.kind === 'rotate' && {
+          refreshTokenHash: this.crypto.sha256(next),
+          previousTokenHash: session.refreshTokenHash,
+          rotatedAt: now,
+        }),
       },
     });
-    return { session: updated, refreshToken: `${updated.id}.${nextSecret}` };
+    if (count === 0) {
+      if (retry) return this.rotate(refreshToken, false);
+      throw AppException.unauthenticated();
+    }
+    return { session, refreshToken: `${session.id}.${next}` };
   }
 
   /** Revokes the session behind a refresh token. Silently ignores unknown tokens. */
@@ -115,7 +128,7 @@ export class SessionService {
     }
     const session = await this.prisma.session.findUnique({ where: { id: parsed.sessionId } });
     if (!session || session.revokedAt) return null;
-    if (!this.crypto.safeEqual(session.refreshTokenHash, this.crypto.sha256(parsed.secret))) return null;
+    if (!belongsToSession(this.crypto, session, parsed.secret)) return null;
     return this.revoke(session.id);
   }
 

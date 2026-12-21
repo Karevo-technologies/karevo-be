@@ -114,6 +114,19 @@ export class OrgLoginDto {
   password: string;
 }
 
+export class ForgotOrgPasswordDto extends StartOrgSignupDto {}
+
+export class ResetOrgPasswordDto {
+  @IsString()
+  @Length(20, 200)
+  token: string;
+
+  @IsString()
+  @MinLength(PASSWORD_MIN, { message: PASSWORD_MESSAGE })
+  @MaxLength(128)
+  newPassword: string;
+}
+
 // ---------- organisation profile and team ----------
 
 export class UpdateOrgProfileDto {

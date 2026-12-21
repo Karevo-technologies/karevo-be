@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { OrgMember } from '@prisma/client';
 import { ActivityService } from '../../activity/activity.service';
 import { AppException } from '../../common/errors/app.exception';
 import { CryptoService } from '../../crypto/crypto.service';
@@ -10,16 +11,22 @@ import { PasswordPolicyService } from '../auth/password-policy';
 import {
   AcceptInviteDto,
   ConfirmOrgSignupDto,
+  ForgotOrgPasswordDto,
   OrgAuthResponse,
   OrgLoginDto,
   OrgSignupTokenResponse,
   RegisterOrgDto,
+  ResetOrgPasswordDto,
   StartOrgSignupDto,
 } from './dto/org.dto';
 import { toMemberView, toOrgProfileView } from './org.presenters';
 import { OrgSessionService } from './org-session.service';
 
 const BLOCKED_ORG_STATUSES = ['suspended', 'rejected'];
+const RESET_LINK_MINUTES = 30;
+/** Per account: one reset email a minute and 5 an hour, so nobody can flood an inbox. */
+const RESET_EMAIL_GAP_MS = 60_000;
+const RESET_EMAILS_PER_HOUR = 5;
 
 /**
  * Organisation staff accounts. An organisation signs up by itself (D-36) and stays
@@ -157,6 +164,82 @@ export class OrgAuthService {
 
   async logout(refreshToken: string | undefined) {
     if (refreshToken) await this.sessions.store.revokeByToken(refreshToken);
+  }
+
+  /**
+   * Emails a reset link to an active member (D-37). Returns before any of that
+   * happens and never says whether the address has an account.
+   */
+  async forgotPassword(dto: ForgotOrgPasswordDto): Promise<void> {
+    const member = await this.prisma.orgMember.findUnique({
+      where: { email: dto.email },
+      include: { org: { select: { status: true } } },
+    });
+    if (!member || member.status !== 'active' || BLOCKED_ORG_STATUSES.includes(member.org.status)) return;
+    this.mail.sendInBackground('organisation password reset', () => this.emailResetLink(member));
+  }
+
+  private async emailResetLink(member: OrgMember): Promise<void> {
+    const token = this.crypto.randomToken();
+    const issued = await this.prisma.$transaction(async (tx) => {
+      // One request at a time per account, so parallel requests can't slip past the limits.
+      await tx.$queryRaw`SELECT id FROM "OrgMember" WHERE id = ${member.id}::uuid FOR UPDATE`;
+      const now = new Date();
+      const recent = await tx.orgPasswordResetToken.findMany({
+        where: { memberId: member.id, createdAt: { gt: new Date(now.getTime() - 60 * 60_000) } },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      });
+      const tooSoon = recent[0] && now.getTime() - recent[0].createdAt.getTime() < RESET_EMAIL_GAP_MS;
+      if (tooSoon || recent.length >= RESET_EMAILS_PER_HOUR) return false;
+
+      // Only the newest link works: requesting another one cancels the earlier ones.
+      await tx.orgPasswordResetToken.updateMany({ where: { memberId: member.id, usedAt: null }, data: { usedAt: now } });
+      await tx.orgPasswordResetToken.create({
+        data: {
+          memberId: member.id,
+          tokenHash: this.crypto.sha256(token),
+          expiresAt: new Date(now.getTime() + RESET_LINK_MINUTES * 60_000),
+        },
+      });
+      return true;
+    });
+    if (issued) await this.mail.sendOrgPasswordReset(member.email, member.name, token, RESET_LINK_MINUTES);
+  }
+
+  /** Spends a reset link: sets the new password and signs the member out everywhere. */
+  async resetPassword(dto: ResetOrgPasswordDto): Promise<void> {
+    const invalidLink = () => AppException.validation({ token: 'Invalid or expired password reset link' });
+    const reset = await this.prisma.orgPasswordResetToken.findUnique({
+      where: { tokenHash: this.crypto.sha256(dto.token) },
+      include: { member: { include: { org: { select: { status: true } } } } },
+    });
+    const now = new Date();
+    if (!reset || reset.usedAt || reset.expiresAt <= now) throw invalidLink();
+    const { member } = reset;
+    if (member.status !== 'active' || BLOCKED_ORG_STATUSES.includes(member.org.status)) throw invalidLink();
+
+    if (await this.passwordPolicy.isBreached(dto.newPassword)) {
+      throw AppException.validation({ newPassword: 'This password is too common. Choose another.' });
+    }
+    const passwordHash = await this.crypto.hashSecret(dto.newPassword);
+
+    await this.prisma.$transaction(async (tx) => {
+      // Claim the link first; a concurrent reset with the same one gets count 0.
+      const claimed = await tx.orgPasswordResetToken.updateMany({
+        where: { id: reset.id, usedAt: null, expiresAt: { gt: now } },
+        data: { usedAt: now },
+      });
+      if (claimed.count === 0) throw invalidLink();
+      // Someone removed from the team in the meantime stays out.
+      const updated = await tx.orgMember.updateMany({ where: { id: member.id, status: 'active' }, data: { passwordHash } });
+      if (updated.count === 0) throw invalidLink();
+
+      await tx.orgSession.updateMany({ where: { memberId: member.id, revokedAt: null }, data: { revokedAt: now } });
+      await this.activity.recordOrg(member.orgId, member.id, 'Password Reset', `${member.name} reset their password`, 'info', tx);
+    });
+
+    this.mail.sendInBackground('organisation password changed', () => this.mail.sendOrgPasswordChanged(member.email, member.name));
   }
 
   private getDummyHash() {

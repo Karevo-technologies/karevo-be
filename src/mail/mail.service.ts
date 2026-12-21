@@ -13,6 +13,7 @@ export interface SendOrgInviteOptions {
   inviteUrl: string;
 }
 
+const ORG_ACCOUNT = 'Karevo organisation account';
 const RESEND_URL = 'https://api.resend.com/emails';
 const SEND_TIMEOUT_MS = 10_000;
 
@@ -71,6 +72,16 @@ export class MailService implements OnModuleInit {
 
   sendPasswordChanged(to: string, name: string, how: PasswordChange) {
     return this.send(mails.passwordChanged(to, name, how, this.link('/forgot-password')));
+  }
+
+  /** A link for organisation staff to choose a new password. */
+  sendOrgPasswordReset(to: string, name: string, token: string, minutes: number) {
+    const url = `${this.orgUrl}/auth/reset-password#token=${encodeURIComponent(token)}`;
+    return this.send(mails.passwordReset(to, name, url, minutes, false, ORG_ACCOUNT));
+  }
+
+  sendOrgPasswordChanged(to: string, name: string) {
+    return this.send(mails.passwordChanged(to, name, 'reset', `${this.orgUrl}/auth/forgot-password`, ORG_ACCOUNT));
   }
 
   sendOrgInvite(opts: SendOrgInviteOptions) {
