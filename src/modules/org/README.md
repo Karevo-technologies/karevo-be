@@ -23,6 +23,8 @@ This is the API for the organisation dashboard (`karevo-doctors-dashboard`): hos
 | POST | `/org/auth/register` `{signupToken, email, password, name, orgName, kind, phone, cacNumber?}` | anyone | Create the organisation (`pending`) and its first admin; signs in |
 | POST | `/org/auth/invite/accept` `{token, name, password}` | invitee | Set a password and activate; signs in |
 | POST | `/org/auth/login` `{email, password}` | staff | Sign in |
+| POST | `/org/auth/password/forgot` `{email}` | anyone | Emails a 30-minute link; always `202` (D-37) |
+| POST | `/org/auth/password/reset` `{token, newPassword}` | link holder | Sets the password and ends every session |
 | POST | `/org/auth/refresh`, `/org/auth/logout` | staff | Refresh cookie |
 | GET | `/org/me` | any | Signed-in member and their organisation |
 | GET | `/org/summary` | any | Home stat cards |
@@ -69,6 +71,5 @@ This is the API for the organisation dashboard (`karevo-doctors-dashboard`): hos
 ## Not built yet
 
 - 2FA for organisation staff (D-25)
-- password reset for staff: an organisation's only admin is locked out if they forget their password
 - file uploads for patient records
 - doctor credentials

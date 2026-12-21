@@ -178,21 +178,24 @@ model User {
 
 /// One row per refresh token family; this is what the Devices list shows.
 model Session {
-  id               String    @id @default(uuid()) @db.Uuid
-  userId           String    @db.Uuid
-  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @db.Uuid
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// SHA-256 of the current refresh token secret. Rotated on every refresh.
-  refreshTokenHash String
-  deviceName       String
+  refreshTokenHash  String
+  /// The secret before that one, accepted for a minute after `rotatedAt` (docs/DECISIONS.md, D-13).
+  previousTokenHash String?
+  rotatedAt         DateTime?
+  deviceName        String
   /// "Browser · OS"
-  detail           String
-  location         String?
-  ip               String?
-  userAgent        String?
-  lastActiveAt     DateTime  @default(now())
-  expiresAt        DateTime
-  revokedAt        DateTime?
-  createdAt        DateTime  @default(now())
+  detail            String
+  location          String?
+  ip                String?
+  userAgent         String?
+  lastActiveAt      DateTime  @default(now())
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  createdAt         DateTime  @default(now())
 
   @@index([userId, revokedAt])
 }
@@ -275,6 +278,7 @@ model OrgMember {
 
   invites         OrgInvite[]
   sessions        OrgSession[]
+  passwordResets  OrgPasswordResetToken[]
   uploadedRecords HealthRecord[]
   consentRequests ConsentRequest[]
   visitGrants     VisitGrant[]
@@ -297,19 +301,36 @@ model OrgInvite {
 }
 
 model OrgSession {
-  id               String    @id @default(uuid()) @db.Uuid
-  memberId         String    @db.Uuid
-  member           OrgMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  refreshTokenHash String
-  deviceName       String
-  ip               String?
-  userAgent        String?
-  lastActiveAt     DateTime  @default(now())
-  expiresAt        DateTime
-  revokedAt        DateTime?
-  createdAt        DateTime  @default(now())
+  id                String    @id @default(uuid()) @db.Uuid
+  memberId          String    @db.Uuid
+  member            OrgMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  refreshTokenHash  String
+  /// The secret before that one, accepted for a minute after `rotatedAt` (docs/DECISIONS.md, D-13).
+  previousTokenHash String?
+  rotatedAt         DateTime?
+  deviceName        String
+  ip                String?
+  userAgent         String?
+  lastActiveAt      DateTime  @default(now())
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  createdAt         DateTime  @default(now())
 
   @@index([memberId, revokedAt])
+}
+
+/// A staff password reset link (docs/DECISIONS.md, D-37).
+model OrgPasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  memberId  String    @db.Uuid
+  member    OrgMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  /// SHA-256 of the token; the token itself goes only into the emailed link.
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([memberId, createdAt(sort: Desc)])
 }
 
 /// What happened in an organisation, for its Activity page.
@@ -417,17 +438,20 @@ model AdminInvite {
 }
 
 model AdminSession {
-  id               String    @id @default(uuid()) @db.Uuid
-  adminId          String    @db.Uuid
-  admin            AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
-  refreshTokenHash String
-  deviceName       String
-  ip               String?
-  userAgent        String?
-  lastActiveAt     DateTime  @default(now())
-  expiresAt        DateTime
-  revokedAt        DateTime?
-  createdAt        DateTime  @default(now())
+  id                String    @id @default(uuid()) @db.Uuid
+  adminId           String    @db.Uuid
+  admin             AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  refreshTokenHash  String
+  /// The secret before that one, accepted for a minute after `rotatedAt` (docs/DECISIONS.md, D-13).
+  previousTokenHash String?
+  rotatedAt         DateTime?
+  deviceName        String
+  ip                String?
+  userAgent         String?
+  lastActiveAt      DateTime  @default(now())
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  createdAt         DateTime  @default(now())
 
   @@index([adminId, revokedAt])
 }

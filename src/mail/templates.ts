@@ -156,10 +156,10 @@ export function accountExists(to: string, name: string, signInUrl: string, forgo
   };
 }
 
-export function passwordReset(to: string, name: string, resetUrl: string, minutes: number, setPassword: boolean): OutgoingMail {
+export function passwordReset(to: string, name: string, resetUrl: string, minutes: number, setPassword: boolean, account = 'Karevo account'): OutgoingMail {
   const intro = setPassword
     ? 'You sign in to Karevo with Google. Use this link to also set a password, so you can sign in with your email:'
-    : 'Use this link to choose a new password for your Karevo account:';
+    : `Use this link to choose a new password for your ${account}:`;
   const after = `It works once, for ${minutes} minutes. Saving a new password signs you out on every device.`;
   const ignore = "If you didn't ask for this, ignore this email. Your password stays the same.";
   return {
@@ -173,10 +173,10 @@ export function passwordReset(to: string, name: string, resetUrl: string, minute
   };
 }
 
-export function passwordChanged(to: string, name: string, how: PasswordChange, forgotUrl: string): OutgoingMail {
+export function passwordChanged(to: string, name: string, how: PasswordChange, forgotUrl: string, account = 'Karevo account'): OutgoingMail {
   const what = {
     changed: 'The password for your Karevo account was just changed, and your other devices were signed out.',
-    reset: 'The password for your Karevo account was just reset, and you were signed out on every device.',
+    reset: `The password for your ${account} was just reset, and you were signed out on every device.`,
     set: 'A password was just added to your Karevo account. You can now also sign in with your email and password.',
   }[how];
   return {

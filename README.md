@@ -17,7 +17,7 @@ The patient API implements the *Karevo Users Dashboard — Backend Technical Spe
 Every endpoint in the three APIs is implemented. What's left before launch:
 
 - **Frontends:** wire the three dashboards to the API (plan step 6). Each module README lists the changes its dashboard needs.
-- **Before launch:** organisation staff 2FA and password reset (D-25), invite emails (D-26), a NIN vendor (D-24), and a non-owner database role for the app (D-27).
+- **Before launch:** organisation staff 2FA (D-25), invite emails (D-26), a NIN vendor (D-24), and a non-owner database role for the app (D-27).
 - **Not in the beta:** the post-beta admin features listed in the [admin README](src/modules/admin/README.md#not-built-yet).
 
 See [docs/MODULE_OWNERSHIP.md](docs/MODULE_OWNERSHIP.md) for who owns what.
@@ -141,6 +141,6 @@ These notes are written for the users dashboard. The organisation and admin dash
 - **Handling 401s:**
   - `TOKEN_EXPIRED`: call `POST /auth/refresh` once, then retry the request.
   - `UNAUTHENTICATED`: go to `/login`.
-  - Run only **one refresh at a time**. Concurrent refreshes look like token theft and end the session (D-13).
+  - Run only **one refresh at a time**. An old refresh token works for a minute after it is replaced; after that it looks like theft and ends the session (D-13).
 - **Login with 2FA:** login can return `{ twoFactorRequired: true, challengeToken }` instead of tokens. In that case, finish with `POST /auth/2fa/verify` (D-01).
 - **Page load:** call `POST /auth/refresh`, then `GET /me`.

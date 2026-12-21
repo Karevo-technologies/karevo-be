@@ -159,7 +159,14 @@ The same check enforces **auto sign-out** on the server. A session idle for long
 
 The refresh token is `<sessionId>.<secret>`, and the secret changes on every refresh. If a request presents the right session id with an old secret, the token was replayed, so the whole session is revoked and the event is logged.
 
-**Client requirement:** run one refresh at a time. Two tabs refreshing at once would trip this check, so the `apiFetch` wrapper must share a single in-flight refresh promise.
+**Grace period (2026-12-20).** Reloading the page while a refresh is in flight loses the answer and its new cookie, so an honest browser sends the old secret again. On slow connections this signed people out. Now a secret works for 60 seconds after it is replaced:
+
+- The next secret is an HMAC of the current one, so a repeat within the 60 seconds gets the *same* replacement. The order in which answers arrive doesn't matter, and only hashes are stored.
+- A secret is replaced at most once a minute, so the one before it always gets the full 60 seconds.
+- After that, an old secret ends the session as before. A stolen token therefore still gives itself away once the thief and the owner have both used it, at most a minute later than before.
+- The refresh cookie is cleared only when the session is really over (`401`), not when the database was slow.
+
+**Client requirement:** run one refresh at a time. Two tabs refreshing at once are covered by the grace period, but the `apiFetch` wrapper must share a single in-flight refresh promise.
 
 ### D-14 · Refresh cookie across origins · Proposed
 
@@ -264,7 +271,7 @@ Production should use `manual` until a vendor's provider is written. `render.yam
 
 ### D-25 · No 2FA for organisation staff in the beta · Proposed
 
-Staff sign in with email and password only. Every staff account is created by invitation, organisation access is limited to verified organisations, and every record read is audited (D-28). Add TOTP for staff, along with a staff password reset, before general availability. Until then, an organisation admin can re-invite a member who has forgotten their password.
+Staff sign in with email and password only. Every staff account is created by invitation, organisation access is limited to verified organisations, and every record read is audited (D-28). Add TOTP for staff before general availability. Staff reset a forgotten password by email (D-37).
 
 ### D-26 · Invite responses include the invite link · Proposed
 
@@ -328,3 +335,13 @@ Until now only a Karevo admin could create an organisation. Anyone can now regis
 **Invites need a verified organisation.** An invite is an email from Karevo that carries the organisation's name, so an unchecked one could send it under any name.
 
 **Not decided yet:** how long to keep the documents of rejected or abandoned organisations.
+
+### D-37 · Password reset for organisation staff · Decided 2026-12-20
+
+Staff could only recover a forgotten password by being removed and invited again, which left an organisation's only admin locked out. They now reset it by email, with the same rules as patients (D-03):
+
+- `POST /org/auth/password/forgot {email}` always answers `202` straight away and sends in the background, so it doesn't reveal who has an account. Only active members of an organisation that isn't suspended or rejected get an email: at most one a minute and 5 an hour.
+- The link is `ORG_DASHBOARD_URL/auth/reset-password#token=…`. It works once, for 30 minutes, and a newer link cancels it. Only its SHA-256 is stored.
+- `POST /org/auth/password/reset {token, newPassword}` sets the password, ends every session, adds "Password Reset" to the organisation's Activity page, and emails the owner that it changed.
+
+Staff have no second factor yet (D-25), so whoever reads a staff member's inbox can get into their account. That was already true of invites; it is one more reason to add 2FA.
