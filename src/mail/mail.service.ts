@@ -34,6 +34,7 @@ export class MailService implements OnModuleInit {
   private readonly replyTo?: string;
   private readonly appUrl: string;
   private readonly orgUrl: string;
+  private readonly adminUrl: string;
 
   constructor(config: ConfigService<Env, true>) {
     this.transport = config.get('MAIL_TRANSPORT', { infer: true });
@@ -42,6 +43,7 @@ export class MailService implements OnModuleInit {
     this.replyTo = config.get('MAIL_REPLY_TO', { infer: true });
     this.appUrl = config.get('USER_DASHBOARD_URL', { infer: true }).replace(/\/+$/, '');
     this.orgUrl = config.get('ORG_DASHBOARD_URL', { infer: true }).replace(/\/+$/, '');
+    this.adminUrl = config.get('ADMIN_DASHBOARD_URL', { infer: true }).replace(/\/+$/, '');
   }
 
   onModuleInit() {
@@ -90,6 +92,12 @@ export class MailService implements OnModuleInit {
 
   sendOrgInvite(opts: SendOrgInviteOptions) {
     return this.send(mails.orgInvite(opts.to, opts.name, opts.orgName, opts.inviteUrl));
+  }
+
+  /** The invite link for a new Karevo admin (D-26: it goes only to their inbox). */
+  sendAdminInvite(to: string, name: string, token: string) {
+    const url = `${this.adminUrl}/auth/accept-invite?token=${encodeURIComponent(token)}`;
+    return this.send(mails.adminInvite(to, name, url));
   }
 
   /** Someone tried to register an organisation with an address that already has an organisation account. */

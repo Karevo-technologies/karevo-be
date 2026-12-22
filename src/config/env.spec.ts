@@ -16,6 +16,7 @@ const production = {
   RESEND_API_KEY: 're_live_key',
   MAIL_FROM: 'Karevo <no-reply@karevo.app>',
   USER_DASHBOARD_URL: 'https://dashboard.karevo.app',
+  ADMIN_DASHBOARD_URL: 'https://admin.karevo.app',
 };
 
 describe('validateEnv: email settings', () => {
@@ -36,6 +37,11 @@ describe('validateEnv: email settings', () => {
   it('needs the Resend key and sender for Resend', () => {
     expect(() => validateEnv({ ...production, RESEND_API_KEY: '' })).toThrow(/needs RESEND_API_KEY and MAIL_FROM/);
     expect(() => validateEnv({ ...production, MAIL_FROM: '' })).toThrow(/needs RESEND_API_KEY and MAIL_FROM/);
+  });
+
+  it('needs the https address of the super admin dashboard in production, for admin invite links', () => {
+    expect(() => validateEnv({ ...production, ADMIN_DASHBOARD_URL: undefined })).toThrow(/ADMIN_DASHBOARD_URL/);
+    expect(() => validateEnv({ ...production, ADMIN_DASHBOARD_URL: 'http://admin.karevo.app' })).toThrow(/ADMIN_DASHBOARD_URL/);
   });
 
   it('needs the https address of the users dashboard in production, for emailed links', () => {
