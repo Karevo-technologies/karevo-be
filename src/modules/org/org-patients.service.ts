@@ -31,7 +31,8 @@ import type { DocumentFile } from './org-verification.service';
 
 type Tx = Prisma.TransactionClient;
 type RecordWithIssuer = HealthRecord & {
-  issuedBy: Pick<Organisation, 'id' | 'name'>;
+  issuedBy: Pick<Organisation, 'id' | 'name' | 'kind'>;
+  uploadedBy: { name: string } | null;
   attachment: { fileName: string; mimeType: string; size: number } | null;
 };
 /** Uploading a file and encrypting it can outlast the default transaction time on a slow link. */
@@ -322,7 +323,7 @@ export class OrgPatientsService {
     return this.prisma.$transaction(async (tx) => {
       const record = await tx.healthRecord.findUnique({
         where: { id: recordId },
-        include: { issuedBy: { select: { id: true, name: true } }, attachment: true, user: { select: { ...PATIENT_SELECT, deactivatedAt: true } } },
+        include: { issuedBy: { select: { id: true, name: true, kind: true } }, uploadedBy: { select: { name: true } }, attachment: true, user: { select: { ...PATIENT_SELECT, deactivatedAt: true } } },
       });
       if (!record?.attachment || record.user.deactivatedAt) throw AppException.notFound('File');
       const { name: orgName } = await tx.organisation.findUniqueOrThrow({ where: { id: me.orgId }, select: { name: true } });
@@ -419,7 +420,11 @@ export class OrgPatientsService {
     return tx.healthRecord.findMany({
       where: { userId, ...(categories ? { category: { in: categories } } : {}) },
       orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }],
-      include: { issuedBy: { select: { id: true, name: true } }, attachment: { select: ATTACHMENT_META } },
+      include: {
+        issuedBy: { select: { id: true, name: true, kind: true } },
+        uploadedBy: { select: { name: true } },
+        attachment: { select: ATTACHMENT_META },
+      },
     });
   }
 
@@ -452,6 +457,7 @@ export class OrgPatientsService {
       summary: r.summary,
       details: this.crypto.decrypt(r.detailsEnc),
       notes: r.notesEnc ? this.crypto.decrypt(r.notesEnc) : null,
+      recordedBy: r.uploadedBy?.name ?? null,
       receivedAt: r.receivedAt.toISOString(),
       ...toRecordContent(r, this.crypto),
     };

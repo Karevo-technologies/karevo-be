@@ -67,6 +67,28 @@ describe('RecordsService', () => {
     expect(crypto.decrypt).toHaveBeenCalledWith('enc-data');
   });
 
+  it('names the sender kind and who wrote the record, for the paper view', async () => {
+    prisma.healthRecord.findFirst.mockResolvedValue({
+      id: 'rec-2',
+      userId: 'user-1',
+      type: 'Clinic Visit',
+      category: 'notes',
+      issuedBy: { id: 'org-1', name: 'Cedar Clinic', kind: 'clinic' },
+      uploadedBy: { name: 'Dr Ada Obi' },
+      issuedDate: new Date('2026-12-20'),
+      summary: 'Seen today',
+      detailsEnc: 'enc-data',
+      receivedAt: new Date('2026-12-20T09:00:00Z'),
+    });
+    const res = await service.get(me, 'rec-2');
+    expect(res.issuedBy.kind).toBe('clinic');
+    expect(res.recordedBy).toBe('Dr Ada Obi');
+    expect(prisma.healthRecord.findFirst).toHaveBeenCalledWith(expect.objectContaining({ include: expect.objectContaining({ uploadedBy: { select: { name: true } } }) }));
+
+    prisma.healthRecord.findFirst.mockResolvedValue({ id: 'rec-3', userId: 'user-1', type: 'x', category: 'notes', issuedBy: { id: 'org-1', name: 'Cedar Clinic', kind: 'clinic' }, uploadedBy: null, issuedDate: new Date('2026-12-20'), summary: 's', detailsEnc: 'e', receivedAt: new Date() });
+    expect((await service.get(me, 'rec-3')).recordedBy).toBeNull();
+  });
+
   it('throws notFound if record belongs to someone else or does not exist', async () => {
     prisma.healthRecord.findFirst.mockResolvedValue(null);
     await expect(service.get(me, 'rec-999')).rejects.toThrow(AppException);

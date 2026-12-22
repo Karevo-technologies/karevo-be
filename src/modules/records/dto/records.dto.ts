@@ -1,5 +1,5 @@
 import { IsOptional, IsString, MaxLength } from 'class-validator';
-import { ShareCategory } from '@prisma/client';
+import { OrgKind, ShareCategory } from '@prisma/client';
 import { CursorQueryDto } from '../../../common/pagination/pagination';
 import { Trim } from '../../../common/validation/transforms';
 import { RecordContentView } from '../record-content';
@@ -34,6 +34,9 @@ export interface RecordView {
 
 /** GET /records/:id: the record with its template fields and file (D-40). */
 export interface RecordDetailView extends RecordView, RecordContentView {
+  issuedBy: { id: string; name: string; kind: OrgKind };
   details: string;
   title: string | null;
+  /** The staff member who wrote it; null when their account was removed. */
+  recordedBy: string | null;
 }
