@@ -148,7 +148,7 @@ export interface AdminOrgDetailView extends AdminOrgView {
   documents: OrgDocumentView[];
   /** What we last asked the organisation to fix */
   reviewMessage: string | null;
-  members: { id: string; name: string; email: string; role: string; status: string; activatedAt: string | null }[];
+  members: { id: string; name: string; email: string; role: string; status: string; activatedAt: string | null; twoFactorEnabled: boolean }[];
   stats: { pendingRequests: number; activeConsents: number; recordsIssued: number; recordAccesses30d: number };
 }
 

@@ -59,7 +59,11 @@ export class OrgTwoFactorService {
     return { enabled: true };
   }
 
-  /** Turning it off takes the password and a current code, so a borrowed session can't. */
+  /**
+   * Turning it off takes the password and a current code, so a borrowed
+   * session can't. It's how staff move to a new phone: until they set it up
+   * again, the API lets them do nothing else (D-42).
+   */
   async disable(me: RequestOrgMember, dto: OrgTwoFactorDisableDto): Promise<{ enabled: false }> {
     const member = await this.prisma.orgMember.findUniqueOrThrow({ where: { id: me.id } });
     if (!member.totpConfirmedAt || !member.totpSecretEnc) return { enabled: false };
@@ -79,7 +83,7 @@ export class OrgTwoFactorService {
 
   /**
    * An admin clears a teammate's two-factor (a lost phone). The teammate is
-   * signed out everywhere and signs in next time with their password alone.
+   * signed out everywhere, and sets it up again after their password next time.
    */
   async resetForMember(me: RequestOrgMember, memberId: string): Promise<void> {
     if (memberId === me.id) {

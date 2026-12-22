@@ -14,7 +14,7 @@ const crypto = new CryptoService(
   }) as never,
 );
 
-const me: RequestOrgMember = { id: 'member-1', sessionId: 's-1', orgId: 'org-1', role: 'member', orgStatus: 'verified' };
+const me: RequestOrgMember = { id: 'member-1', sessionId: 's-1', orgId: 'org-1', role: 'member', orgStatus: 'verified', twoFactorEnabled: true };
 const patient = { id: 'user-1', karevoId: 'KV-1111-2222-3333', name: 'Ada Obi', deactivatedAt: null };
 const future = () => new Date(Date.now() + 86_400_000);
 

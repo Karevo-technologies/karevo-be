@@ -378,7 +378,7 @@ Staff can turn on authenticator-app codes (TOTP), the same kind patients (D-01) 
 - **Lost phone:** an organisation admin resets a teammate's two-factor from Users, which also signs that person out everywhere. Resetting a password does not turn two-factor off.
 - Every step goes to the security log (D-38) and to the organisation's Activity page.
 
-**Not done yet:** letting an organisation require two-factor for all its staff, and a way for Karevo to reset it for an organisation's only admin. Until then, clear `totpSecretEnc`, `totpConfirmedAt` and `twoFactorLastStep` for that member in the database, as for admins (D-23).
+Required for all staff since D-42, which also lets Karevo reset it for an organisation's only admin.
 ### D-40 · Record templates and an organisation's own format · Decided 2026-12-22
 
 Organisations wanted to send records in familiar formats rather than one free-text box.
@@ -400,3 +400,12 @@ An organisation admin can build record templates with their own sections and fie
 - **Changing or deleting a template never changes records already sent.** They keep their own copy of the labels.
 - **A field's key comes from its section, label and kind.** If a field is renamed while a colleague has the form open, the upload is refused and they reload, rather than an answer being filed under a different question.
 - **The summary is only the template's name.** Summaries aren't encrypted, and we can't know which custom fields are sensitive.
+
+### D-42 · Two-factor sign-in is required for all organisation staff · Decided 2026-12-22
+
+Staff open patient records, so a password alone isn't enough. Every organisation's staff must use authenticator codes (D-39).
+
+- **Enforced by the API on every request.** A staff session without two-factor gets `403 TWO_FACTOR_REQUIRED` from every organisation route except `GET /org/me` and `POST /org/me/2fa/setup` and `/confirm` (marked `@AllowWithoutTwoFactor()`). Signing out and refreshing still work. So existing staff, new organisations and invited staff set it up right after their password, and can do nothing else first.
+- **New phone:** turning it off (password and a current code) leaves the account able only to set it up again.
+- **Lost phone:** an organisation admin resets a teammate (D-39). If the person has no admin to ask, usually because they are the only admin, a Karevo super admin resets it from the organisation's page: `POST /admin/orgs/:id/members/:memberId/reset-mfa` with a reason. It signs them out everywhere and goes to the admin audit log, the security log and the organisation's Activity page. Confirm who is asking through a contact we already hold before doing it.
+- **Known gap:** someone who has a staff member's password before that person sets up two-factor could set it up first. The real person is then locked out and an admin resets it. The same password would have given full access before this change. There are no recovery codes yet.

@@ -31,6 +31,7 @@ describe('App wiring', () => {
   let adminToken: string;
   let orgRole: 'admin' | 'member';
   let orgStatus: 'pending' | 'verified';
+  let orgTwoFactor: boolean;
   let adminRole: 'super_admin' | 'analyst';
 
   beforeAll(async () => {
@@ -54,7 +55,7 @@ describe('App wiring', () => {
           id: SESSION_ID,
           memberId: MEMBER_ID,
           ...live(),
-          member: { status: 'active', role: orgRole, orgId: 'org-1', org: { status: orgStatus } },
+          member: { status: 'active', role: orgRole, orgId: 'org-1', totpConfirmedAt: orgTwoFactor ? new Date() : null, org: { status: orgStatus } },
         })),
         update: jest.fn(),
       },
@@ -92,6 +93,7 @@ describe('App wiring', () => {
     ninStatus = 'verified';
     orgRole = 'admin';
     orgStatus = 'verified';
+    orgTwoFactor = true;
     adminRole = 'super_admin';
   });
 
@@ -203,6 +205,31 @@ describe('App wiring', () => {
         .set(bearer(orgToken))
         .send({ name: 'New Person', email: 'new@org.ng', role: 'member' });
       expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('FORBIDDEN');
+    });
+
+    it('lets staff without two-factor do nothing but set it up (D-42)', async () => {
+      orgTwoFactor = false;
+      const patients = await http().get('/api/v1/org/patients/KV-1111-2222-3333').set(bearer(orgToken));
+      expect(patients.status).toBe(403);
+      expect(patients.body.error.code).toBe('TWO_FACTOR_REQUIRED');
+      const members = await http().get('/api/v1/org/members').set(bearer(orgToken));
+      expect(members.body.error.code).toBe('TWO_FACTOR_REQUIRED');
+      // Setting it up is allowed: an empty body reaches validation instead of being refused.
+      const setup = await http().post('/api/v1/org/me/2fa/setup').set(bearer(orgToken)).send({});
+      expect(setup.status).toBe(400);
+      const confirm = await http().post('/api/v1/org/me/2fa/confirm').set(bearer(orgToken)).send({});
+      expect(confirm.status).toBe(400);
+    });
+
+    it('lets only super admins reset an organisation member two-factor, with a reason', async () => {
+      const path = '/api/v1/admin/orgs/6f7c1d1e-0000-4000-8000-0000000000d1/members/6f7c1d1e-0000-4000-8000-0000000000d2/reset-mfa';
+      adminRole = 'analyst';
+      expect((await http().post(path).set(bearer(adminToken)).send({ reasonCode: 'identity_confirmed' })).status).toBe(403);
+      adminRole = 'super_admin';
+      const noReason = await http().post(path).set(bearer(adminToken)).send({});
+      expect(noReason.status).toBe(400);
+      expect(Object.keys(noReason.body.error.fields)).toContain('reasonCode');
     });
 
     it('blocks patient work until Karevo approves the organisation', async () => {
