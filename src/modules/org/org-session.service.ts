@@ -52,13 +52,13 @@ export class OrgSessionService {
   async validateForRequest(sessionId: string, memberId: string): Promise<RequestOrgMember> {
     const session = await this.prisma.orgSession.findUnique({
       where: { id: sessionId },
-      include: { member: { select: { status: true, role: true, orgId: true, org: { select: { status: true } } } } },
+      include: { member: { select: { status: true, role: true, orgId: true, totpConfirmedAt: true, org: { select: { status: true } } } } },
     });
     await this.store.assertUsable(session, memberId);
     const member = session!.member;
     if (member.status !== 'active' || member.org.status === 'suspended' || member.org.status === 'rejected') {
       throw AppException.unauthenticated();
     }
-    return { id: memberId, sessionId, orgId: member.orgId, role: member.role, orgStatus: member.org.status };
+    return { id: memberId, sessionId, orgId: member.orgId, role: member.role, orgStatus: member.org.status, twoFactorEnabled: !!member.totpConfirmedAt };
   }
 }

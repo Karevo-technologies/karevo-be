@@ -3,6 +3,7 @@ import { AppException } from '../../common/errors/app.exception';
 import { CryptoService } from '../../crypto/crypto.service';
 import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SecurityLogService } from '../../security/security-log.service';
 import { OrgInvitesService } from '../org/org-invites.service';
 import { RequestAdmin } from './admin-context';
 import { AdminAuditService } from './admin-audit.service';
@@ -32,13 +33,18 @@ function setup(status: string, over: Record<string, unknown> = {}) {
       findUniqueOrThrow: jest.fn(async () => org),
     },
     orgSession: { updateMany: jest.fn() },
-    orgMember: { findMany: jest.fn(async () => [{ email: 'ada@luth.ng', name: 'Ada' }]) },
+    orgMember: {
+      findMany: jest.fn(async () => [{ email: 'ada@luth.ng', name: 'Ada' }]),
+      findFirst: jest.fn(async ({ where }: any) => (where.orgId === 'org-1' && where.id === 'm-1' ? { id: 'm-1', name: 'Ada', totpConfirmedAt: over.twoFactor === false ? null : new Date(), totpSecretEnc: over.twoFactor === false ? null : 'enc' } : null)),
+      update: jest.fn(),
+    },
     orgDocument: { findUnique: jest.fn() },
   };
   prisma.$transaction = jest.fn(async (cb: (tx: unknown) => unknown) => cb(prisma));
   const audit = { log: jest.fn() };
   const activity = { recordOrg: jest.fn() };
   const crypto = { decryptBytes: jest.fn((b: Buffer) => b) };
+  const security = { record: jest.fn() };
   const mail = { sendOrgReview: jest.fn(), sendInBackground: jest.fn((_: string, send: () => Promise<unknown>) => void send()) };
   const service = new AdminOrgsService(
     prisma as PrismaService,
@@ -47,8 +53,9 @@ function setup(status: string, over: Record<string, unknown> = {}) {
     activity as unknown as ActivityService,
     crypto as unknown as CryptoService,
     mail as unknown as MailService,
+    security as unknown as SecurityLogService,
   );
-  return { service, prisma, audit, mail };
+  return { service, prisma, audit, mail, activity, security };
 }
 
 describe('AdminOrgsService.transition', () => {
@@ -151,5 +158,26 @@ describe('AdminOrgsService.document', () => {
 
     audit.log.mockRejectedValue(new Error('log is down'));
     await expect(service.document(admin, 'org-1', 'licence')).rejects.toThrow('log is down');
+  });
+});
+
+describe('AdminOrgsService.resetMemberTwoFactor', () => {
+  const super_ = { ...admin, role: 'super_admin' } as RequestAdmin;
+
+  it('clears it, signs them out everywhere, and records why in every log', async () => {
+    const { service, prisma, audit, activity, security } = setup('verified');
+    await service.resetMemberTwoFactor(super_, 'org-1', 'm-1', { reasonCode: 'identity_confirmed', note: 'Called back on the number we hold' });
+    expect(prisma.orgMember.update).toHaveBeenCalledWith({ where: { id: 'm-1' }, data: { totpSecretEnc: null, totpConfirmedAt: null, twoFactorLastStep: null } });
+    expect(prisma.orgSession.updateMany).toHaveBeenCalledWith({ where: { memberId: 'm-1', revokedAt: null }, data: { revokedAt: expect.any(Date) } });
+    expect(audit.log).toHaveBeenCalledWith('admin-1', expect.objectContaining({ action: 'org.member_mfa_reset', targetId: 'm-1', reasonCode: 'identity_confirmed' }), prisma);
+    expect(activity.recordOrg).toHaveBeenCalledWith('org-1', null, 'Two-Factor Reset', 'Karevo reset two-factor sign-in for Ada', 'info', prisma);
+    expect(security.record).toHaveBeenCalledWith(expect.objectContaining({ event: 'mfa_disabled', actorId: 'm-1', reason: 'reset_by_karevo' }), prisma);
+  });
+
+  it("refuses a member of another organisation, and someone without it on", async () => {
+    await expect(setup('verified').service.resetMemberTwoFactor(super_, 'org-2', 'm-1', { reasonCode: 'identity_confirmed' })).rejects.toMatchObject({ status: 404 });
+    const off = setup('verified', { twoFactor: false });
+    await expect(off.service.resetMemberTwoFactor(super_, 'org-1', 'm-1', { reasonCode: 'identity_confirmed' })).rejects.toMatchObject({ status: 409 });
+    expect(off.prisma.orgMember.update).not.toHaveBeenCalled();
   });
 });

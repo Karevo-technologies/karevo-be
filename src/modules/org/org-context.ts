@@ -8,6 +8,8 @@ export interface RequestOrgMember {
   orgId: string;
   role: OrgRole;
   orgStatus: OrgStatus;
+  /** Without it, only the routes marked AllowWithoutTwoFactor work (D-42). */
+  twoFactorEnabled: boolean;
 }
 
 export interface OrgAccessTokenPayload {
@@ -18,12 +20,20 @@ export interface OrgAccessTokenPayload {
 
 export const ORG_ROLES = 'orgRoles';
 export const REQUIRES_VERIFIED_ORG = 'requiresVerifiedOrg';
+export const ALLOW_WITHOUT_TWO_FACTOR = 'allowWithoutTwoFactor';
 
 /** Route is limited to these organisation roles, else 403 FORBIDDEN. */
 export const OrgRoles = (...roles: OrgRole[]) => SetMetadata(ORG_ROLES, roles);
 
 /** Route needs the organisation approved by Karevo, else 403 ORG_NOT_VERIFIED. */
 export const RequireVerifiedOrg = () => SetMetadata(REQUIRES_VERIFIED_ORG, true);
+
+/**
+ * Route works before the member has set up two-factor sign-in: only what
+ * setting it up needs. Every other organisation route answers 403
+ * TWO_FACTOR_REQUIRED until then (D-42).
+ */
+export const AllowWithoutTwoFactor = () => SetMetadata(ALLOW_WITHOUT_TWO_FACTOR, true);
 
 export const CurrentMember = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): RequestOrgMember => ctx.switchToHttp().getRequest().orgMember,

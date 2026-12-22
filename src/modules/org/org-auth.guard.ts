@@ -7,7 +7,7 @@ import { IS_PUBLIC } from '../../common/auth/decorators';
 import { bearerToken, routeRealm } from '../../common/auth/realm';
 import { AppException } from '../../common/errors/app.exception';
 import { ErrorCode } from '../../common/errors/error-codes';
-import { ORG_ROLES, OrgAccessTokenPayload, REQUIRES_VERIFIED_ORG } from './org-context';
+import { ALLOW_WITHOUT_TWO_FACTOR, ORG_ROLES, OrgAccessTokenPayload, REQUIRES_VERIFIED_ORG } from './org-context';
 import { OrgSessionService } from './org-session.service';
 
 /**
@@ -42,6 +42,12 @@ export class OrgAuthGuard implements CanActivate {
 
     const member = await this.sessions.validateForRequest(payload.sid, payload.sub);
     req.orgMember = member;
+
+    // Every staff account needs two-factor sign-in (D-42). Checked on each
+    // request, so a session started before it was set up can only set it up.
+    if (!member.twoFactorEnabled && !this.reflector.getAllAndOverride<boolean>(ALLOW_WITHOUT_TWO_FACTOR, targets)) {
+      throw new AppException(HttpStatus.FORBIDDEN, ErrorCode.TWO_FACTOR_REQUIRED, 'Set up two-factor sign-in to continue.');
+    }
 
     const roles = this.reflector.getAllAndOverride<OrgRole[] | undefined>(ORG_ROLES, targets);
     if (roles && !roles.includes(member.role)) {

@@ -7,6 +7,7 @@ import { CryptoService } from '../../crypto/crypto.service';
 import { MailService } from '../../mail/mail.service';
 import { OrgReviewOutcome } from '../../mail/templates';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SecurityLogService } from '../../security/security-log.service';
 import { DOCUMENT_META, missingDocuments, toDocumentViews } from '../org/org-documents';
 import { OrgInvitesService } from '../org/org-invites.service';
 import { RequestAdmin } from './admin-context';
@@ -61,6 +62,7 @@ export class AdminOrgsService {
     private readonly activity: ActivityService,
     private readonly crypto: CryptoService,
     private readonly mail: MailService,
+    private readonly security: SecurityLogService,
   ) {}
 
   /** Creates an organisation (status pending) and invites its first admin. */
@@ -133,9 +135,36 @@ export class AdminOrgsService {
         role: m.role,
         status: m.status,
         activatedAt: m.activatedAt ? m.activatedAt.toISOString() : null,
+        twoFactorEnabled: !!m.totpConfirmedAt,
       })),
       stats: { pendingRequests, activeConsents, recordsIssued, recordAccesses30d },
     };
+  }
+
+  /**
+   * Clears a staff member's two-factor, for someone who lost their phone and
+   * has no organisation admin to do it (usually the only admin). They're
+   * signed out everywhere and set it up again after their password (D-42).
+   * Super admins only; check who is asking before doing this.
+   */
+  async resetMemberTwoFactor(admin: RequestAdmin, orgId: string, memberId: string, dto: ReasonDto): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const member = await tx.orgMember.findFirst({ where: { id: memberId, orgId, status: { not: 'removed' } } });
+      if (!member) throw AppException.notFound('Member');
+      if (!member.totpConfirmedAt && !member.totpSecretEnc) throw AppException.conflict("Two-factor isn't on for this person.");
+      await tx.orgMember.update({ where: { id: memberId }, data: { totpSecretEnc: null, totpConfirmedAt: null, twoFactorLastStep: null } });
+      await tx.orgSession.updateMany({ where: { memberId, revokedAt: null }, data: { revokedAt: new Date() } });
+      await this.activity.recordOrg(orgId, null, 'Two-Factor Reset', `Karevo reset two-factor sign-in for ${member.name}`, 'info', tx);
+      await this.audit.log(
+        admin.id,
+        { action: 'org.member_mfa_reset', targetType: 'org_member', targetId: memberId, reasonCode: dto.reasonCode, note: dto.note, metadata: { orgId } },
+        tx,
+      );
+      await this.security.record(
+        { realm: 'org', event: 'mfa_disabled', outcome: 'success', actorId: memberId, orgId, reason: 'reset_by_karevo', metadata: { resetBy: admin.id } },
+        tx,
+      );
+    });
   }
 
   /**

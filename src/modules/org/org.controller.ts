@@ -53,7 +53,7 @@ import {
   UploadRecordDto,
   VisitView,
 } from './dto/org.dto';
-import { CurrentMember, OrgRoles, RequestOrgMember, RequireVerifiedOrg } from './org-context';
+import { AllowWithoutTwoFactor, CurrentMember, OrgRoles, RequestOrgMember, RequireVerifiedOrg } from './org-context';
 import { OrgTwoFactorService } from './org-two-factor.service';
 import { MAX_DOCUMENT_BYTES } from './org-documents';
 import { OrgPatientsService } from './org-patients.service';
@@ -73,6 +73,7 @@ export class OrgController {
   ) {}
 
   @Get('me')
+  @AllowWithoutTwoFactor()
   getMe(@CurrentMember() me: RequestOrgMember): Promise<OrgMeView> {
     return this.org.getMe(me);
   }
@@ -139,6 +140,7 @@ export class OrgController {
   // ---------- your own account (D-39) ----------
 
   @Post('me/2fa/setup')
+  @AllowWithoutTwoFactor()
   @HttpCode(HttpStatus.OK)
   @Throttle(LIMITS.accountSecurity)
   setupTwoFactor(@CurrentMember() me: RequestOrgMember, @Body() dto: OrgTwoFactorSetupDto): Promise<OrgTwoFactorSetupResponse> {
@@ -146,6 +148,7 @@ export class OrgController {
   }
 
   @Post('me/2fa/confirm')
+  @AllowWithoutTwoFactor()
   @HttpCode(HttpStatus.OK)
   @Throttle(LIMITS.accountSecurity)
   confirmTwoFactor(@CurrentMember() me: RequestOrgMember, @Body() dto: OrgTwoFactorCodeDto) {

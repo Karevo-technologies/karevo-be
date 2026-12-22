@@ -312,6 +312,19 @@ export class AdminController {
     return this.orgs.inviteAdmin(admin, id, dto);
   }
 
+  /** A lost phone, with no organisation admin to reset it (D-42). Super admins only. */
+  @Post('orgs/:id/members/:memberId/reset-mfa')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @AdminRoles('super_admin')
+  resetOrgMemberMfa(
+    @CurrentAdmin() admin: RequestAdmin,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('memberId', ParseUUIDPipe) memberId: string,
+    @Body() dto: ReasonDto,
+  ): Promise<void> {
+    return this.orgs.resetMemberTwoFactor(admin, id, memberId, dto);
+  }
+
   // ---------- patients (§4.3) ----------
 
   @Get('users')

@@ -12,6 +12,8 @@ export enum ErrorCode {
   // Organisation realm: the organisation has not been approved by Karevo yet.
   ORG_NOT_VERIFIED = 'ORG_NOT_VERIFIED',
   FORBIDDEN = 'FORBIDDEN',
+  /** An organisation staff member must set up two-factor sign-in first (D-42) */
+  TWO_FACTOR_REQUIRED = 'TWO_FACTOR_REQUIRED',
   NOT_FOUND = 'NOT_FOUND',
   CONFLICT = 'CONFLICT',
   ACCOUNT_LOCKED = 'ACCOUNT_LOCKED',
