@@ -124,9 +124,13 @@ export class OrgLoginDto {
 export class ForgotOrgPasswordDto extends StartOrgSignupDto {}
 
 /** Sign-in step 2 when two-factor is on (D-39). */
+/** A 6-digit app code, or a backup code like 7KQ2M-X9WHP (D-43). */
+const SECOND_FACTOR = /^(\d{6}|[A-Za-z0-9]{5}[\s-]?[A-Za-z0-9]{5})$/;
+const SECOND_FACTOR_MESSAGE = 'Enter the 6-digit code from your authenticator app, or a backup code';
+
 export class OrgTwoFactorVerifyDto {
   @IsJWT() challengeToken: string;
-  @Trim() @Matches(/^\d{6}$/, { message: 'Enter the 6-digit code from your authenticator app' }) code: string;
+  @Trim() @Matches(SECOND_FACTOR, { message: SECOND_FACTOR_MESSAGE }) code: string;
 }
 
 export class OrgTwoFactorSetupDto {
@@ -137,7 +141,9 @@ export class OrgTwoFactorCodeDto {
   @Trim() @Matches(/^\d{6}$/, { message: 'Enter the 6-digit code from your authenticator app' }) code: string;
 }
 
-export class OrgTwoFactorDisableDto extends OrgTwoFactorCodeDto {
+/** The password and an app code or backup code: to move to a new phone, or for new backup codes. */
+export class OrgTwoFactorDisableDto {
+  @Trim() @Matches(SECOND_FACTOR, { message: SECOND_FACTOR_MESSAGE }) code: string;
   @IsString() @MinLength(1) @MaxLength(128) password: string;
 }
 
@@ -348,6 +354,8 @@ export interface OrgAuthResponse {
   accessToken: string;
   expiresIn: number;
   me: OrgMeView;
+  /** Set when sign-in used a backup code (D-43) */
+  backupCodesLeft?: number;
 }
 
 export interface InviteResult {

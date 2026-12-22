@@ -25,6 +25,8 @@ export const SECURITY_EVENTS = [
   'reauth_failed',
   'mfa_enabled',
   'mfa_disabled',
+  'backup_code_used',
+  'backup_codes_created',
   'pin_changed',
   'pin_locked',
   'email_confirmed',

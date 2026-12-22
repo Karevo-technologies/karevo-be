@@ -199,16 +199,25 @@ export class OrgAuthService {
     if (!member || member.status !== 'active' || BLOCKED_ORG_STATUSES.includes(member.org.status) || !member.totpConfirmedAt || !member.totpSecretEnc) {
       throw AppException.invalidCredentials();
     }
-    const ok = await this.twoFactor.consume(member.id, this.crypto.decrypt(member.totpSecretEnc), dto.code, member.twoFactorLastStep);
-    if (!ok) {
+    const used = await this.twoFactor.checkSecondFactor(member, dto.code);
+    if (!used) {
       await this.security.record({ realm: 'org', event: 'mfa_failed', outcome: 'failure', actorId: member.id, orgId: member.orgId, reason: 'wrong_or_reused_code' });
-      throw AppException.validation({ code: "That code isn't right. Try the newest one in your app." });
+      throw AppException.validation({ code: "That code isn't right. Try the newest one in your app, or a backup code you haven't used." });
     }
 
     const { session, refreshToken } = await this.sessions.create(member.id, client);
-    await this.security.record({ realm: 'org', event: 'sign_in', outcome: 'success', actorId: member.id, orgId: member.orgId, sessionId: session.id, reason: 'password_and_mfa' });
+    await this.security.record({ realm: 'org', event: 'sign_in', outcome: 'success', actorId: member.id, orgId: member.orgId, sessionId: session.id, reason: used === 'app' ? 'password_and_mfa' : 'password_and_backup_code' });
     const tokens = await this.sessions.issueAccessToken(member.id, session.id);
-    return { body: { ...tokens, me: { member: toMemberView(member), org: toOrgProfileView(member.org) } }, refreshToken };
+    const body: OrgAuthResponse = { ...tokens, me: { member: toMemberView(member), org: toOrgProfileView(member.org) } };
+    if (used === 'backup_code') {
+      // A backup code is a sign the phone is lost, or that someone else has one: tell them.
+      body.backupCodesLeft = await this.twoFactor.backupCodesLeft(member.id);
+      await this.security.record({ realm: 'org', event: 'backup_code_used', outcome: 'success', actorId: member.id, orgId: member.orgId, sessionId: session.id, metadata: { left: body.backupCodesLeft } });
+      await this.activity.recordOrg(member.orgId, member.id, 'Backup Code Used', `${member.name} signed in with a backup code`, 'info');
+      const left = body.backupCodesLeft;
+      this.mail.sendInBackground('backup code notice', () => this.mail.sendOrgBackupCodeUsed(member.email, member.name, left));
+    }
+    return { body, refreshToken };
   }
 
   async refresh(refreshToken: string): Promise<{ body: OrgAuthResponse; refreshToken: string }> {

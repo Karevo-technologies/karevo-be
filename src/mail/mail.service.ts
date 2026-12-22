@@ -84,6 +84,10 @@ export class MailService implements OnModuleInit {
     return this.send(mails.passwordChanged(to, name, 'reset', `${this.orgUrl}/auth/forgot-password`, ORG_ACCOUNT));
   }
 
+  sendOrgBackupCodeUsed(to: string, name: string, left: number) {
+    return this.send(mails.orgBackupCodeUsed(to, name, left, `${this.orgUrl}/dashboards/organization/security`, `${this.orgUrl}/auth/forgot-password`));
+  }
+
   sendOrgInvite(opts: SendOrgInviteOptions) {
     return this.send(mails.orgInvite(opts.to, opts.name, opts.orgName, opts.inviteUrl));
   }

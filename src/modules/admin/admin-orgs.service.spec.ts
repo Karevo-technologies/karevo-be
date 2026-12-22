@@ -33,6 +33,7 @@ function setup(status: string, over: Record<string, unknown> = {}) {
       findUniqueOrThrow: jest.fn(async () => org),
     },
     orgSession: { updateMany: jest.fn() },
+    orgBackupCode: { deleteMany: jest.fn() },
     orgMember: {
       findMany: jest.fn(async () => [{ email: 'ada@luth.ng', name: 'Ada' }]),
       findFirst: jest.fn(async ({ where }: any) => (where.orgId === 'org-1' && where.id === 'm-1' ? { id: 'm-1', name: 'Ada', totpConfirmedAt: over.twoFactor === false ? null : new Date(), totpSecretEnc: over.twoFactor === false ? null : 'enc' } : null)),

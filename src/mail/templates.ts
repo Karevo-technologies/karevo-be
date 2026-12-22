@@ -192,6 +192,23 @@ export function passwordChanged(to: string, name: string, how: PasswordChange, f
   };
 }
 
+/** A staff member signed in with a backup code (D-43). */
+export function orgBackupCodeUsed(to: string, name: string, left: number, securityUrl: string, resetUrl: string): OutgoingMail {
+  const what = 'Someone just signed in to your Karevo organisation account with one of your backup codes.';
+  const remaining = left === 0 ? 'You have no backup codes left. Create new ones now.' : `You have ${left} backup code${left === 1 ? '' : 's'} left.`;
+  const lostPhone = 'If you lost your phone, set up two-factor on your new phone and create new backup codes in Account security:';
+  const notYou = "If this wasn't you, reset your password now and ask an admin at your organisation to reset your two-factor:";
+  return {
+    to,
+    subject: 'A backup code was used to sign in to Karevo',
+    text: [greeting(name), '', what, remaining, '', lostPhone, securityUrl, '', notYou, resetUrl].join('\n'),
+    html: layout(
+      'A backup code was used to sign in',
+      p(esc(greeting(name))) + p(what) + p(remaining) + p(`${lostPhone} ${link(securityUrl, 'Account security')}.`) + p(`${notYou} ${link(resetUrl, 'reset your password')}.`),
+    ),
+  };
+}
+
 /** An organisation sign-up with an address that already belongs to someone's organisation account. */
 export function orgAccountExists(to: string, name: string, signInUrl: string): OutgoingMail {
   const intro =
