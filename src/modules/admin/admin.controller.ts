@@ -238,7 +238,7 @@ export class AdminController {
 
   @Post('orgs')
   @AdminRoles('super_admin', 'ops_support')
-  createOrg(@CurrentAdmin() admin: RequestAdmin, @Body() dto: CreateOrgDto): Promise<{ org: AdminOrgView; inviteUrl: string }> {
+  createOrg(@CurrentAdmin() admin: RequestAdmin, @Body() dto: CreateOrgDto): Promise<{ org: AdminOrgView; inviteExpiresAt: string }> {
     return this.orgs.create(admin, dto);
   }
 
@@ -308,7 +308,7 @@ export class AdminController {
 
   @Post('orgs/:id/admins')
   @AdminRoles('super_admin', 'ops_support')
-  inviteOrgAdmin(@CurrentAdmin() admin: RequestAdmin, @Param('id', ParseUUIDPipe) id: string, @Body() dto: InviteOrgAdminDto): Promise<{ inviteUrl: string }> {
+  inviteOrgAdmin(@CurrentAdmin() admin: RequestAdmin, @Param('id', ParseUUIDPipe) id: string, @Body() dto: InviteOrgAdminDto): Promise<{ inviteExpiresAt: string }> {
     return this.orgs.inviteAdmin(admin, id, dto);
   }
 

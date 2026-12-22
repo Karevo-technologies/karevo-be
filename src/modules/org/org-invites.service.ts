@@ -24,23 +24,23 @@ export class OrgInvitesService {
   }
 
   /**
-   * Creates a fresh invite for an `invited` member. Only the newest link
-   * works: issuing one cancels the member's earlier unused links.
-   * Returns the invite URL; only its SHA-256 is stored.
+   * Creates a fresh invite for an `invited` member and emails the link. Only
+   * the newest link works: issuing one cancels the member's earlier unused
+   * links. Only the token's SHA-256 is stored.
+   *
+   * The link is a credential (it sets the account's password), so it goes
+   * only to the invitee's inbox and is never returned to the person sending
+   * the invite (D-26). If the email can't be sent this throws, and the
+   * caller's transaction undoes the invite.
    */
-  async issue(member: { id: string; name: string; email: string }, orgName: string, db: Db = this.prisma): Promise<string> {
+  async issue(member: { id: string; name: string; email: string }, orgName: string, db: Db = this.prisma): Promise<{ expiresAt: Date }> {
     const token = this.crypto.randomToken();
     const now = new Date();
     await db.orgInvite.updateMany({ where: { memberId: member.id, usedAt: null }, data: { usedAt: now } });
-    await db.orgInvite.create({
-      data: {
-        memberId: member.id,
-        tokenHash: this.crypto.sha256(token),
-        expiresAt: new Date(now.getTime() + ORG_SESSION.inviteTtlMs),
-      },
-    });
+    const expiresAt = new Date(now.getTime() + ORG_SESSION.inviteTtlMs);
+    await db.orgInvite.create({ data: { memberId: member.id, tokenHash: this.crypto.sha256(token), expiresAt } });
     const inviteUrl = `${this.dashboardUrl}/auth/accept-invite?token=${encodeURIComponent(token)}`;
     await this.mail.sendOrgInvite({ to: member.email, name: member.name, orgName, inviteUrl });
-    return inviteUrl;
+    return { expiresAt };
   }
 }

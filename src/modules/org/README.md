@@ -38,7 +38,7 @@ This is the API for the organisation dashboard (`karevo-doctors-dashboard`): hos
 | DELETE | `/org/verification/documents/:type` | admin | Remove a document |
 | POST | `/org/verification/submit` | admin | Send for review; locks the documents |
 | GET | `/org/members` | any | Team list |
-| POST | `/org/members` `{name, email, role}` | admin of a verified org | Invite; returns `inviteUrl` (D-26) |
+| POST | `/org/members` `{name, email, role}` | admin of a verified org | Invite by email; returns `inviteExpiresAt`, never the link (D-26) |
 | POST | `/org/members/:id/invite` | admin of a verified org | New invite link; the old one stops working |
 | DELETE | `/org/members/:id` | admin | Remove; ends their sessions. The last admin can't be removed |
 | GET | `/org/patients/:karevoId` | verified org | Name, active consent scopes, visit expiry |
