@@ -1,9 +1,11 @@
 import { Type } from 'class-transformer';
 import {
   IsJWT,
+  ArrayMaxSize,
   ArrayMinSize,
   ArrayUnique,
   IsArray,
+  IsBoolean,
   IsDateString,
   IsEmail,
   IsEnum,
@@ -16,6 +18,7 @@ import {
   Matches,
   MaxLength,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 import {
   ConsentStatus,
@@ -30,7 +33,7 @@ import { CursorQueryDto } from '../../../common/pagination/pagination';
 import { CONSENT_DAYS, PASSWORD_MESSAGE, PASSWORD_MIN } from '../../../common/validation/rules';
 import { NormalizeEmail, Trim } from '../../../common/validation/transforms';
 import { RecordContentView } from '../../records/record-content';
-import { TEMPLATE_KEYS } from '../../records/record-templates';
+import { TEMPLATE_KEY_REGEX, TemplateFieldKind } from '../../records/record-templates';
 
 /** A Karevo ID: KV- and three blocks of four random digits (docs/DECISIONS.md, D-35). */
 export const KAREVO_ID_REGEX = /^KV-\d{4}-\d{4}-\d{4}$/;
@@ -255,9 +258,39 @@ export class UploadRecordDto {
   @IsOptional() @IsString() @Length(1, 10_000) details?: string;
   @IsOptional() @IsString() @MaxLength(2_000) notes?: string;
 
-  @IsOptional() @IsIn(TEMPLATE_KEYS, { message: 'Choose one of the record templates' }) templateKey?: string;
+  @IsOptional() @Matches(TEMPLATE_KEY_REGEX, { message: 'Choose one of the record templates' }) templateKey?: string;
   /** The template's fields, by key. Checked against the template in the service. */
   @IsOptional() @IsObject() fields?: Record<string, unknown>;
+}
+
+/** One field of an organisation's own template (D-41). Its key is made by the API. */
+export class TemplateFieldDto {
+  @IsString() @Length(1, 80, { message: 'Field names can be 1 to 80 characters' }) label: string;
+  @IsString() @Length(1, 60, { message: 'Section names can be 1 to 60 characters' }) section: string;
+  @IsIn(['text', 'longtext', 'date', 'choice'], { message: 'Choose what kind of answer this is' }) kind: TemplateFieldKind;
+  @IsOptional() @IsBoolean() required?: boolean;
+  @IsOptional() @IsString() @MaxLength(200) hint?: string;
+
+  /** For `choice` */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20, { message: 'A field can have up to 20 choices' })
+  @IsString({ each: true })
+  @MaxLength(80, { each: true, message: 'Choices can be up to 80 characters' })
+  options?: string[];
+}
+
+export class SaveRecordTemplateDto {
+  @Trim() @IsString() @Length(2, 80, { message: 'Give the template a name of 2 to 80 characters' }) name: string;
+  @IsOptional() @Trim() @IsString() @MaxLength(200) description?: string;
+  @IsIn(RECORD_CATEGORIES, { message: 'Choose a category' }) category: ShareCategory;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Add at least one field' })
+  @ArrayMaxSize(40, { message: 'A template can have up to 40 fields' })
+  @ValidateNested({ each: true })
+  @Type(() => TemplateFieldDto)
+  fields: TemplateFieldDto[];
 }
 
 // ---------- response shapes ----------

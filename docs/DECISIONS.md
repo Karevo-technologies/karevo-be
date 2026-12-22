@@ -387,6 +387,16 @@ Organisations wanted to send records in familiar formats rather than one free-te
 - **Stored with their labels.** The filled fields are kept as encrypted JSON with each label and section, so a record reads the same if its template changes later, and later custom templates can use the same storage. A plain-text copy is kept as the record's details, for data exports and older app versions.
 - **Own format:** an organisation can attach its own PDF, JPG or PNG (up to 4 MB) to a record, alone or with a template. The type is read from the file's bytes, the bytes are encrypted at rest like verification documents (D-36), and downloads are always attachments, never rendered by our origin. An organisation opening a file needs the same visit or consent as for the record, and the download is recorded as an access.
 - **New category, `clinical`** ("Clinical notes & forms") for consultations, check-ups and forms, which fit none of the existing categories. Patients share it like any other; `full` covers it.
-- **Patients** see the record as a formatted document with the sending organisation's name, and can print it or save it as a PDF.
+- **Patients** see the record as a formatted document with the sending organisation's name. View only since 2026-12-21: the patient app has no download or print, attached files open in an in-app viewer, and records carry a watermark with the patient's name, Karevo ID and the time. A web page can't block screenshots, and the browser still receives what it shows.
 
-**Next:** templates an organisation builds itself, with its own fields.
+Templates an organisation builds itself: D-41.
+
+### D-41 · Templates an organisation builds itself · Decided 2026-12-21
+
+An organisation admin can build record templates with their own sections and fields (text, long text, date, choice). Staff fill them in like the built-in ones (D-40), and records use the same encrypted storage.
+
+- `GET /org/record-templates` returns the built-in templates, then the organisation's own, which have an `id` and the key `org:<id>`. Admins create, replace and delete them with `POST`, `PUT` and `DELETE /org/record-templates/:id`. Up to 30 templates, 40 fields each. Changes go to the organisation's activity log.
+- **Another organisation's template can't be used or changed:** every lookup includes the signed-in member's organisation.
+- **Changing or deleting a template never changes records already sent.** They keep their own copy of the labels.
+- **A field's key comes from its section, label and kind.** If a field is renamed while a colleague has the form open, the upload is refused and they reload, rather than an answer being filed under a different question.
+- **The summary is only the template's name.** Summaries aren't encrypted, and we can't know which custom fields are sensitive.

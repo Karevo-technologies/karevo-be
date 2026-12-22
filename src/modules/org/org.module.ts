@@ -9,6 +9,7 @@ import { OrgPatientsService } from './org-patients.service';
 import { OrgService } from './org.service';
 import { OrgVerificationService } from './org-verification.service';
 import { OrgSessionService } from './org-session.service';
+import { OrgTemplatesService } from './org-templates.service';
 import { OrgTwoFactorService } from './org-two-factor.service';
 
 /** The organisation dashboard's API under /api/v1/org (karevo-doctors-dashboard). */
@@ -18,6 +19,7 @@ import { OrgTwoFactorService } from './org-two-factor.service';
     OrgAuthService,
     OrgService,
     OrgPatientsService,
+    OrgTemplatesService,
     OrgSessionService,
     OrgTwoFactorService,
     OrgInvitesService,

@@ -8,7 +8,7 @@ import { CryptoService } from '../../crypto/crypto.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DownloadFile } from '../../common/http/send-file';
 import { ATTACHMENT_META, toRecordContent } from '../records/record-content';
-import { checkTemplateFields, findTemplate, renderFields, summariseFields } from '../records/record-templates';
+import { checkTemplateFields, RecordTemplate, renderFields, summariseFields } from '../records/record-templates';
 import {
   CreateConsentRequestDto,
   KAREVO_ID_MESSAGE,
@@ -26,6 +26,7 @@ import {
 } from './dto/org.dto';
 import { ORG_SESSION, RequestOrgMember } from './org-context';
 import { cleanFileName, detectDocumentType, MAX_DOCUMENT_BYTES } from './org-documents';
+import { resolveTemplate } from './org-templates.service';
 import type { DocumentFile } from './org-verification.service';
 
 type Tx = Prisma.TransactionClient;
@@ -253,7 +254,8 @@ export class OrgPatientsService {
   async uploadRecord(me: RequestOrgMember, rawKarevoId: string, dto: UploadRecordDto, file?: DocumentFile): Promise<UploadedRecordView> {
     // Check everything before touching the database.
     const attachment = file ? this.readAttachment(file) : null;
-    const content = this.recordContent(dto, attachment?.fileName ?? null);
+    const template = dto.templateKey ? await resolveTemplate(this.prisma, me.orgId, dto.templateKey) : null;
+    const content = this.recordContent(dto, template, attachment?.fileName ?? null);
     const patient = await this.findPatient(rawKarevoId);
     const record = await this.prisma.$transaction(async (tx) => {
       const created = await tx.healthRecord.create({
@@ -361,9 +363,8 @@ export class OrgPatientsService {
   }
 
   /** What gets stored, from a template's fields or from free text (D-40). */
-  private recordContent(dto: UploadRecordDto, fileName: string | null) {
-    if (dto.templateKey) {
-      const template = findTemplate(dto.templateKey);
+  private recordContent(dto: UploadRecordDto, template: RecordTemplate | null, fileName: string | null) {
+    if (template) {
       const fields = checkTemplateFields(template, dto.fields);
       return {
         title: dto.title ?? template.name,
