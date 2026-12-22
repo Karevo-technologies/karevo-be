@@ -52,7 +52,11 @@ export class RecordsService {
   async get(me: RequestUser, id: string): Promise<RecordDetailView> {
     const record = await this.prisma.healthRecord.findFirst({
       where: { id, userId: me.id },
-      include: { issuedBy: { select: { id: true, name: true } }, attachment: { select: ATTACHMENT_META } },
+      include: {
+        issuedBy: { select: { id: true, name: true, kind: true } },
+        uploadedBy: { select: { name: true } },
+        attachment: { select: ATTACHMENT_META },
+      },
     });
     if (!record) throw AppException.notFound('Record');
 
@@ -65,6 +69,7 @@ export class RecordsService {
       summary: record.summary,
       details: this.crypto.decrypt(record.detailsEnc),
       title: record.title,
+      recordedBy: record.uploadedBy?.name ?? null,
       receivedAt: record.receivedAt.toISOString(),
       ...toRecordContent(record, this.crypto),
     };

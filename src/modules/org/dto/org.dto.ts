@@ -400,11 +400,13 @@ export interface OrgRecordView extends RecordContentView {
   title: string | null;
   type: string;
   category: ShareCategory;
-  issuedBy: { id: string; name: string };
+  issuedBy: { id: string; name: string; kind: OrgKind };
   issuedDate: string;
   summary: string;
   details: string;
   notes: string | null;
+  /** The staff member who wrote it; null when their account was removed. */
+  recordedBy: string | null;
   receivedAt: string;
 }
 
