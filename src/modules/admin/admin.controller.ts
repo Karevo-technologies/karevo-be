@@ -197,7 +197,7 @@ export class AdminController {
   @Post('admins/:id/invite')
   @HttpCode(HttpStatus.OK)
   @AdminRoles('super_admin')
-  resendAdminInvite(@CurrentAdmin() admin: RequestAdmin, @Param('id', ParseUUIDPipe) id: string): Promise<{ inviteToken: string }> {
+  resendAdminInvite(@CurrentAdmin() admin: RequestAdmin, @Param('id', ParseUUIDPipe) id: string): Promise<{ inviteExpiresAt: string }> {
     return this.team.resendInvite(admin, id);
   }
 

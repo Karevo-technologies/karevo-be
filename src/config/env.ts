@@ -33,6 +33,8 @@ export const envSchema = z.object({
   JWT_ADMIN_SECRET: z.string().min(32),
   /** Base URL of the organisation dashboard, used to build invite links. */
   ORG_DASHBOARD_URL: z.string().url().default('http://localhost:3000'),
+  /** Base URL of the super admin dashboard, used in Karevo admin invite links. Must be https in production. */
+  ADMIN_DASHBOARD_URL: z.string().url().default('http://localhost:3001'),
   /** Base URL of the users dashboard, used in emailed links (password reset, sign in). */
   USER_DASHBOARD_URL: z.string().url().default('http://localhost:5173'),
   /**
@@ -87,6 +89,9 @@ export function validateEnv(raw: Record<string, unknown>): Env {
   }
   if (production && !env.USER_DASHBOARD_URL.startsWith('https://')) {
     throw new Error('USER_DASHBOARD_URL must be the https:// address of the users dashboard in production: emails link to it.');
+  }
+  if (production && !env.ADMIN_DASHBOARD_URL.startsWith('https://')) {
+    throw new Error('ADMIN_DASHBOARD_URL must be the https:// address of the super admin dashboard in production: admin invite emails link to it.');
   }
   return env;
 }

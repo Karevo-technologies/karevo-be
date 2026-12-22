@@ -277,7 +277,7 @@ Staff sign in with email and password only. Every staff account is created by in
 
 The link (`ORG_DASHBOARD_URL/auth/accept-invite?token=…`) is a credential: it sets the account's password. The token is stored only as a SHA-256 hash, works once, expires after 7 days, and stops working when a new invite is sent.
 
-It used to be returned by `POST /org/members`, `POST /org/members/:id/invite`, `POST /admin/orgs` and `POST /admin/orgs/:id/admins`, so the dashboards could show it before email worked. Email works now (D-33), so those responses return only `inviteExpiresAt`. The person sending an invite never sees the link and can't use it to take over the new account.
+It used to be returned by `POST /org/members`, `POST /org/members/:id/invite`, `POST /admin/orgs` and `POST /admin/orgs/:id/admins`, so the dashboards could show it before email worked. Email works now (D-33), so those responses return only `inviteExpiresAt`. Karevo admin invites (`POST /admin/admins` and `POST /admin/admins/:id/invite`) work the same way; their link points at `ADMIN_DASHBOARD_URL/auth/accept-invite?token=…`, and the API refuses to start in production if that address isn't https. The person sending an invite never sees the link and can't use it to take over the new account.
 
 The email is sent inside the invite's transaction: if it can't be sent, the invite is undone and the sender sees an error, never an invite that silently didn't arrive. To get a new link to someone, send the invite again; that also cancels the old link.
 

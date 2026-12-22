@@ -72,11 +72,14 @@ Any other transition returns `409`. **Approving needs submitted documents** (D-3
 - **Requests:** send every request with `credentials: 'include'`, and add the console's origin to `CORS_ORIGINS`.
 - **Data:** replace the mock data on the Records and Compliance pages with the audit and consent endpoints.
 
+## Admin team
+
+Super admins manage Karevo staff from the Team page. `POST /admin/admins` and `POST /admin/admins/:id/invite` email the invitee a link to `ADMIN_DASHBOARD_URL/auth/accept-invite?token=…` and return only `inviteExpiresAt`, never the link (D-26). The link works once, for 7 days, and a new invite cancels the old one.
+
 ## Not built yet
 
 These are in the admin spec, but the console has no finished screens for them yet (plan §5, "After the beta"):
 
 - data-subject requests (export and erasure), security alerts, anomaly flags
 - freezing accounts with four-eyes approval
-- managing admins from the console (use `npm run admin:create` for now), and resetting an admin's MFA
 - support tickets, feature flags, consent and terms versioning, broadcasts

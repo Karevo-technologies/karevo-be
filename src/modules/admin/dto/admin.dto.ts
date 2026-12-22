@@ -343,6 +343,6 @@ export interface AdminTeamMemberView extends AdminView {
 
 export interface AdminInviteResult {
   admin: AdminTeamMemberView;
-  /** Goes into the invite link (/auth/accept-invite?token=…). Shown once; only its SHA-256 is stored. */
-  inviteToken: string;
+  /** When the emailed invite link stops working. The link itself goes only to the invitee's inbox (D-26). */
+  inviteExpiresAt: string;
 }

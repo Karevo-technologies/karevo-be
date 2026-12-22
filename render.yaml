@@ -31,6 +31,9 @@ services:
         sync: false
       - key: ORG_DASHBOARD_URL
         sync: false
+      # The super admin dashboard's https address: Karevo admin invite emails link to it.
+      - key: ADMIN_DASHBOARD_URL
+        sync: false
       - key: JWT_ACCESS_SECRET
         sync: false
       - key: JWT_ADMIN_SECRET

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { AdminUser, Prisma } from '@prisma/client';
 import { AppException } from '../../common/errors/app.exception';
 import { CryptoService } from '../../crypto/crypto.service';
+import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SecurityLogService } from '../../security/security-log.service';
 import { PasswordPolicyService } from '../auth/password-policy';
@@ -22,7 +23,7 @@ const TEAM_REASON = 'team';
 
 /**
  * Karevo staff accounts: super admins invite admins from the Team page, the
- * invitee sets a password from the link and sets up MFA on first sign-in.
+ * invitee sets a password from the emailed link and sets up MFA on first sign-in.
  *
  * An invited admin's passwordHash is '' until the invite is accepted, so it
  * can never match a password and tells "never set up" apart from "disabled".
@@ -35,6 +36,7 @@ export class AdminTeamService {
     private readonly audit: AdminAuditService,
     private readonly passwordPolicy: PasswordPolicyService,
     private readonly security: SecurityLogService,
+    private readonly mail: MailService,
   ) {}
 
   async list(): Promise<AdminTeamMemberView[]> {
@@ -50,23 +52,23 @@ export class AdminTeamService {
       const admin = await tx.adminUser.create({
         data: { email: dto.email, name: dto.name, role: dto.role, status: 'invited', passwordHash: '' },
       });
-      const inviteToken = await this.issueInvite(admin.id, tx);
+      const expiresAt = await this.issueInvite(admin, tx);
       await this.audit.log(
         me.id,
         { action: 'admin.invite', targetType: 'admin', targetId: admin.id, reasonCode: TEAM_REASON, metadata: { role: dto.role } },
         tx,
       );
-      return { admin: toTeamView(admin), inviteToken };
+      return { admin: toTeamView(admin), inviteExpiresAt: expiresAt.toISOString() };
     });
   }
 
-  async resendInvite(me: RequestAdmin, id: string): Promise<{ inviteToken: string }> {
+  async resendInvite(me: RequestAdmin, id: string): Promise<{ inviteExpiresAt: string }> {
     const admin = await this.find(id);
     if (admin.status !== 'invited') throw AppException.conflict('This admin has already accepted their invite.');
     return this.prisma.$transaction(async (tx) => {
-      const inviteToken = await this.issueInvite(admin.id, tx);
+      const expiresAt = await this.issueInvite(admin, tx);
       await this.audit.log(me.id, { action: 'admin.invite_resent', targetType: 'admin', targetId: admin.id, reasonCode: TEAM_REASON }, tx);
-      return { inviteToken };
+      return { inviteExpiresAt: expiresAt.toISOString() };
     });
   }
 
@@ -173,15 +175,21 @@ export class AdminTeamService {
     });
   }
 
-  private async issueInvite(adminId: string, db: Db): Promise<string> {
+  /**
+   * Creates a fresh invite and emails the link. Only the newest link works, and
+   * only the token's SHA-256 is stored. The link sets the account's password, so
+   * it goes only to the invitee's inbox, never back to the super admin (D-26).
+   * If the email can't be sent this throws and the caller's transaction undoes
+   * the invite.
+   */
+  private async issueInvite(admin: { id: string; name: string; email: string }, db: Db): Promise<Date> {
     const token = this.crypto.randomToken();
     const now = new Date();
-    // Only the newest link works.
-    await db.adminInvite.updateMany({ where: { adminId, usedAt: null }, data: { usedAt: now } });
-    await db.adminInvite.create({
-      data: { adminId, tokenHash: this.crypto.sha256(token), expiresAt: new Date(now.getTime() + ADMIN_SESSION.inviteTtlMs) },
-    });
-    return token;
+    const expiresAt = new Date(now.getTime() + ADMIN_SESSION.inviteTtlMs);
+    await db.adminInvite.updateMany({ where: { adminId: admin.id, usedAt: null }, data: { usedAt: now } });
+    await db.adminInvite.create({ data: { adminId: admin.id, tokenHash: this.crypto.sha256(token), expiresAt } });
+    await this.mail.sendAdminInvite(admin.email, admin.name, token);
+    return expiresAt;
   }
 
   private async assertStrong(password: string, field: string) {

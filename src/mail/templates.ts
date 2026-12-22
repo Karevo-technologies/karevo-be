@@ -269,6 +269,19 @@ export function orgReview(to: string, name: string, orgName: string, outcome: Or
   };
 }
 
+/** A Karevo staff member was added to the admin team. */
+export function adminInvite(to: string, name: string, inviteUrl: string): OutgoingMail {
+  const intro = "You've been added to Karevo's admin team. Accept the invite to choose your password.";
+  const mfa = "The first time you sign in, you'll set up an authenticator app. You need it every time you sign in.";
+  const ignore = "The link works once, for 7 days. If you weren't expecting this invite, ignore this email.";
+  return {
+    to,
+    subject: "You're invited to the Karevo admin team",
+    text: [greeting(name), '', intro, '', inviteUrl, '', mfa, '', ignore].join('\n'),
+    html: layout('Join the Karevo admin team', p(esc(greeting(name))) + p(esc(intro)) + button(inviteUrl, 'Accept the invite') + p(esc(mfa)) + small(ignore)),
+  };
+}
+
 export function orgInvite(to: string, name: string, orgName: string, inviteUrl: string): OutgoingMail {
   const org = oneLine(orgName, 120);
   const intro = `${org} has added you to its team on Karevo. Accept the invite to choose your password and sign in.`;

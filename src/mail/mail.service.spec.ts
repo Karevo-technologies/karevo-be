@@ -12,6 +12,7 @@ const resendConfig = {
   MAIL_REPLY_TO: 'support@karevo.app',
   USER_DASHBOARD_URL: 'https://dashboard.karevo.app/',
   ORG_DASHBOARD_URL: 'https://org.karevo.test',
+  ADMIN_DASHBOARD_URL: 'https://admin.karevo.test/',
 };
 
 const service = (over: Record<string, unknown> = {}) => new MailService(new ConfigService({ ...resendConfig, ...over }) as never);
@@ -119,6 +120,17 @@ describe('email templates', () => {
     const invite = mails.orgInvite('a@example.com', 'Bola', 'Clinic <b>"One"</b>\r\nBcc: x@evil.test', 'https://org.karevo.app/auth/accept-invite?token=t');
     expect(invite.html).not.toContain('<b>');
     expect(invite.subject).not.toMatch(/[\r\n]/);
+  });
+
+  it('emails a new admin a link to the super admin dashboard', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(new Response('{"id":"email-1"}', { status: 200 }));
+    await service().sendAdminInvite('ada@example.com', 'Ada', 'tok/en+1');
+    const body = JSON.parse(fetchMock.mock.calls[0][1]?.body as string);
+    expect(body.to).toEqual(['ada@example.com']);
+    expect(body.subject).toBe("You're invited to the Karevo admin team");
+    expect(body.text).toContain('https://admin.karevo.test/auth/accept-invite?token=tok%2Fen%2B1');
+    expect(body.text).toContain('authenticator app');
+    fetchMock.mockRestore();
   });
 
   it('offers a Google account a link to set its first password', () => {
