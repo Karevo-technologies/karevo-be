@@ -162,6 +162,20 @@ export class OrgController {
     return this.twoFactor.disable(me, dto);
   }
 
+  /** How many backup codes are left (D-43). */
+  @Get('me/2fa')
+  twoFactorStatus(@CurrentMember() me: RequestOrgMember): Promise<{ backupCodesLeft: number }> {
+    return this.twoFactor.status(me);
+  }
+
+  /** New backup codes, replacing the old ones. Shown once. */
+  @Post('me/2fa/backup-codes')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(LIMITS.accountSecurity)
+  newBackupCodes(@CurrentMember() me: RequestOrgMember, @Body() dto: OrgTwoFactorDisableDto): Promise<{ backupCodes: string[] }> {
+    return this.twoFactor.newBackupCodes(me, dto);
+  }
+
   /** An admin clears a teammate's two-factor after a lost phone. */
   @Post('members/:id/2fa/reset')
   @HttpCode(HttpStatus.NO_CONTENT)

@@ -4,7 +4,7 @@ import { randomBytes } from 'crypto';
 import { CryptoService } from '../../crypto/crypto.service';
 import { generateTotpCode, generateTotpSecret } from '../../crypto/totp';
 import { OrgAuthService } from './org-auth.service';
-import { OrgTwoFactorService } from './org-two-factor.service';
+import { BACKUP_CODE_COUNT, normaliseBackupCode, OrgTwoFactorService } from './org-two-factor.service';
 
 const crypto = new CryptoService(
   new ConfigService({
@@ -46,6 +46,23 @@ function setup(extra: Record<string, unknown> = {}) {
       }),
     },
     orgSession: { updateMany: jest.fn(async () => ({ count: 1 })) },
+    // A small in-memory table, enough to check that codes are hashed and work once.
+    orgBackupCode: {
+      rows: [] as { memberId: string; codeHash: string; usedAt: Date | null }[],
+      deleteMany: jest.fn(async ({ where }: any) => {
+        prisma.orgBackupCode.rows = prisma.orgBackupCode.rows.filter((r: any) => r.memberId !== where.memberId);
+      }),
+      createMany: jest.fn(async ({ data }: any) => {
+        prisma.orgBackupCode.rows.push(...data.map((d: any) => ({ ...d, usedAt: null })));
+      }),
+      updateMany: jest.fn(async ({ where, data }: any) => {
+        const row = prisma.orgBackupCode.rows.find((r: any) => r.memberId === where.memberId && r.codeHash === where.codeHash && r.usedAt === null);
+        if (!row) return { count: 0 };
+        Object.assign(row, data);
+        return { count: 1 };
+      }),
+      count: jest.fn(async ({ where }: any) => prisma.orgBackupCode.rows.filter((r: any) => r.memberId === where.memberId && r.usedAt === null).length),
+    },
   };
   prisma.$transaction = jest.fn(async (cb: (tx: unknown) => unknown) => cb(prisma));
   const activity = { recordOrg: jest.fn() };
@@ -56,6 +73,7 @@ function setup(extra: Record<string, unknown> = {}) {
   };
   const verify = jest.spyOn(crypto, 'verifySecret').mockImplementation(async (_h, p) => p === 'right-password');
   const twoFactor = new OrgTwoFactorService(prisma, crypto, activity as never, sessions as never, security as never);
+  const mail = { sendInBackground: jest.fn((_: string, send: () => unknown) => void send()), sendOrgBackupCodeUsed: jest.fn() };
   const auth = new OrgAuthService(
     prisma,
     crypto,
@@ -63,12 +81,12 @@ function setup(extra: Record<string, unknown> = {}) {
     activity as never,
     {} as never,
     {} as never,
-    {} as never,
+    mail as never,
     security as never,
     jwt,
     twoFactor,
   );
-  return { twoFactor, auth, member, prisma, security, sessions, verify };
+  return { twoFactor, auth, member, prisma, security, sessions, verify, mail, activity };
 }
 
 const enabled = () => {
@@ -152,5 +170,75 @@ describe('Org sign-in with two-factor', () => {
     const challengeToken = await jwt.signAsync({ sub: 'member-1', typ: 'admin_2fa' });
     const code = generateTotpCode(secret);
     await expect(auth.verifyTwoFactor({ challengeToken, code }, {} as never)).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('Backup codes (D-43)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  async function turnOn() {
+    const s = setup();
+    const { secret } = await s.twoFactor.setup(me, { password: 'right-password' });
+    const { backupCodes } = await s.twoFactor.confirm(me, generateTotpCode(secret));
+    return { ...s, secret, backupCodes };
+  }
+
+  it('turning on gives ten different codes, stored only as keyed hashes', async () => {
+    const { backupCodes, prisma } = await turnOn();
+    expect(backupCodes).toHaveLength(BACKUP_CODE_COUNT);
+    expect(new Set(backupCodes).size).toBe(BACKUP_CODE_COUNT);
+    for (const c of backupCodes) expect(c).toMatch(/^[2-9A-HJ-NP-Z]{5}-[2-9A-HJ-NP-Z]{5}$/);
+    const stored = JSON.stringify(prisma.orgBackupCode.rows);
+    for (const c of backupCodes) expect(stored).not.toContain(c.replace('-', ''));
+  });
+
+  it('each code works once, typed in any case, with or without the dash', async () => {
+    const { twoFactor, member, backupCodes } = await turnOn();
+    const typed = backupCodes[0].toLowerCase().replace('-', ' ');
+    expect(await twoFactor.checkSecondFactor(member, typed)).toBe('backup_code');
+    expect(await twoFactor.checkSecondFactor(member, backupCodes[0])).toBeNull();
+    expect(await twoFactor.backupCodesLeft('member-1')).toBe(BACKUP_CODE_COUNT - 1);
+    expect(await twoFactor.checkSecondFactor(member, 'AAAAA-AAAAA')).toBeNull();
+    expect(normaliseBackupCode('O0O0O-I1I1I')).toBeNull();
+  });
+
+  it("another member's codes don't work", async () => {
+    const { twoFactor, backupCodes } = await turnOn();
+    expect(await twoFactor.checkSecondFactor({ id: 'member-2', totpSecretEnc: null, twoFactorLastStep: null }, backupCodes[1])).toBeNull();
+  });
+
+  it('signing in with one tells the person, logs it and says how many are left', async () => {
+    const { auth, backupCodes, security, mail, activity } = await turnOn();
+    const challengeToken = await jwt.signAsync({ sub: 'member-1', typ: 'org_2fa' });
+    const res = await auth.verifyTwoFactor({ challengeToken, code: backupCodes[2] }, {} as never);
+    expect(res.body.backupCodesLeft).toBe(BACKUP_CODE_COUNT - 1);
+    expect(security.record).toHaveBeenCalledWith(expect.objectContaining({ event: 'sign_in', reason: 'password_and_backup_code' }));
+    expect(security.record).toHaveBeenCalledWith(expect.objectContaining({ event: 'backup_code_used', metadata: { left: BACKUP_CODE_COUNT - 1 } }));
+    expect(activity.recordOrg).toHaveBeenCalledWith('org-1', 'member-1', 'Backup Code Used', 'Ada signed in with a backup code', 'info');
+    expect(mail.sendOrgBackupCodeUsed).toHaveBeenCalledWith('ada@clinic.test', 'Ada', BACKUP_CODE_COUNT - 1);
+    await expect(auth.verifyTwoFactor({ challengeToken, code: backupCodes[2] }, {} as never)).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('a backup code moves two-factor to a new phone, and the codes go with it', async () => {
+    const { twoFactor, member, backupCodes, prisma } = await turnOn();
+    await twoFactor.disable(me, { password: 'right-password', code: backupCodes[3] });
+    expect(member.totpConfirmedAt).toBeNull();
+    expect(prisma.orgBackupCode.rows).toHaveLength(0);
+  });
+
+  it('new codes need the password and a code, and replace every old one', async () => {
+    const { twoFactor, secret, backupCodes } = await turnOn();
+    await expect(twoFactor.newBackupCodes(me, { password: 'wrong', code: generateTotpCode(secret, 1) })).rejects.toMatchObject({ status: 400 });
+    const fresh = await twoFactor.newBackupCodes(me, { password: 'right-password', code: generateTotpCode(secret, 1) });
+    expect(fresh.backupCodes).toHaveLength(BACKUP_CODE_COUNT);
+    expect(await twoFactor.checkSecondFactor({ id: 'member-1', totpSecretEnc: null, twoFactorLastStep: null }, backupCodes[4])).toBeNull();
+    expect(await twoFactor.checkSecondFactor({ id: 'member-1', totpSecretEnc: null, twoFactorLastStep: null }, fresh.backupCodes[0])).toBe('backup_code');
+  });
+
+  it('an admin reset removes the codes too', async () => {
+    const { twoFactor, prisma } = await turnOn();
+    prisma.orgBackupCode.rows.forEach((r: any) => (r.memberId = 'member-2'));
+    await twoFactor.resetForMember(me, 'member-2');
+    expect(prisma.orgBackupCode.rows).toHaveLength(0);
   });
 });

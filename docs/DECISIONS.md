@@ -408,4 +408,14 @@ Staff open patient records, so a password alone isn't enough. Every organisation
 - **Enforced by the API on every request.** A staff session without two-factor gets `403 TWO_FACTOR_REQUIRED` from every organisation route except `GET /org/me` and `POST /org/me/2fa/setup` and `/confirm` (marked `@AllowWithoutTwoFactor()`). Signing out and refreshing still work. So existing staff, new organisations and invited staff set it up right after their password, and can do nothing else first.
 - **New phone:** turning it off (password and a current code) leaves the account able only to set it up again.
 - **Lost phone:** an organisation admin resets a teammate (D-39). If the person has no admin to ask, usually because they are the only admin, a Karevo super admin resets it from the organisation's page: `POST /admin/orgs/:id/members/:memberId/reset-mfa` with a reason. It signs them out everywhere and goes to the admin audit log, the security log and the organisation's Activity page. Confirm who is asking through a contact we already hold before doing it.
-- **Known gap:** someone who has a staff member's password before that person sets up two-factor could set it up first. The real person is then locked out and an admin resets it. The same password would have given full access before this change. There are no recovery codes yet.
+- **Known gap:** someone who has a staff member's password before that person sets up two-factor could set it up first. The real person is then locked out and an admin resets it. The same password would have given full access before this change. Backup codes: D-43.
+
+### D-43 · Backup codes for organisation staff · Decided 2026-12-22
+
+With two-factor required (D-42), a lost phone shouldn't mean waiting for an admin.
+
+- Turning two-factor on returns 10 one-time backup codes, shown once. They look like `7KQ2M-X9WHP`: 10 characters from 32 letters and digits without 0, 1, I or O, about 50 bits each. `POST /org/me/2fa/backup-codes` (password and a code) replaces them all. `GET /org/me/2fa` says how many are left.
+- **Stored only as an HMAC** with `BLIND_INDEX_KEY` of the member and the code (`OrgBackupCode`). A copied database alone can't be used to try codes.
+- **Where they work:** in place of the app code at sign-in (`/org/auth/2fa/verify`), to move to a new phone, and for new backup codes. Each works once, and sign-in stays limited to 5 tries in 15 minutes.
+- **Using one** is logged (`backup_code_used` in the security log, and the organisation's Activity page), and the person is emailed with how many are left, in case it wasn't them. The dashboard then sends them to Account security to move to a new phone.
+- Turning two-factor off and any reset delete the codes.

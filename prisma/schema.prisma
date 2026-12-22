@@ -294,6 +294,7 @@ model OrgMember {
   activity        OrgActivityEvent[]
   documents       OrgDocument[]
   templates       OrgRecordTemplate[]
+  backupCodes     OrgBackupCode[]
 
   @@index([orgId, status])
 }
@@ -702,6 +703,19 @@ model SecurityEvent {
   @@index([actorId, occurredAt(sort: Desc)])
   @@index([emailHash, occurredAt(sort: Desc)])
   @@index([ip, occurredAt(sort: Desc)])
+}
+
+/// A one-time backup code for two-factor sign-in (D-43). Only a keyed hash is kept.
+model OrgBackupCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  memberId  String    @db.Uuid
+  member    OrgMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  /// HMAC with BLIND_INDEX_KEY of the member and the code
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@unique([memberId, codeHash])
 }
 
 /// A record template an organisation built itself (D-41). Only the form: no patient data.

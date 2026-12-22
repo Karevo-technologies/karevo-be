@@ -153,6 +153,7 @@ export class AdminOrgsService {
       if (!member) throw AppException.notFound('Member');
       if (!member.totpConfirmedAt && !member.totpSecretEnc) throw AppException.conflict("Two-factor isn't on for this person.");
       await tx.orgMember.update({ where: { id: memberId }, data: { totpSecretEnc: null, totpConfirmedAt: null, twoFactorLastStep: null } });
+      await tx.orgBackupCode.deleteMany({ where: { memberId } });
       await tx.orgSession.updateMany({ where: { memberId, revokedAt: null }, data: { revokedAt: new Date() } });
       await this.activity.recordOrg(orgId, null, 'Two-Factor Reset', `Karevo reset two-factor sign-in for ${member.name}`, 'info', tx);
       await this.audit.log(
