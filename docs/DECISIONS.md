@@ -273,11 +273,13 @@ Production should use `manual` until a vendor's provider is written. `render.yam
 
 Staff sign in with email and password only. Every staff account is created by invitation, organisation access is limited to verified organisations, and every record read is audited (D-28). Staff can now turn on authenticator codes (D-39). Staff reset a forgotten password by email (D-37).
 
-### D-26 · Invite responses include the invite link · Proposed
+### D-26 · Invite links go only to the invitee's email · Done
 
-`POST /org/members`, `POST /org/members/:id/invite`, `POST /admin/orgs` and `POST /admin/orgs/:id/admins` return `inviteUrl` (`ORG_DASHBOARD_URL/auth/accept-invite?token=…`). The invite is also emailed now (D-33); `inviteUrl` is still returned so the dashboards that show it keep working.
+The link (`ORG_DASHBOARD_URL/auth/accept-invite?token=…`) is a credential: it sets the account's password. The token is stored only as a SHA-256 hash, works once, expires after 7 days, and stops working when a new invite is sent.
 
-The link is a credential: it sets the account's password. The token is stored only as a SHA-256 hash, works once, and stops working when a new invite is sent. Once the dashboards stop showing the link, stop returning `inviteUrl`, so the person sending an invite can't use it themselves.
+It used to be returned by `POST /org/members`, `POST /org/members/:id/invite`, `POST /admin/orgs` and `POST /admin/orgs/:id/admins`, so the dashboards could show it before email worked. Email works now (D-33), so those responses return only `inviteExpiresAt`. The person sending an invite never sees the link and can't use it to take over the new account.
+
+The email is sent inside the invite's transaction: if it can't be sent, the invite is undone and the sender sees an error, never an invite that silently didn't arrive. To get a new link to someone, send the invite again; that also cancels the old link.
 
 ### D-27 · Audit tables are append-only in the database · Proposed
 

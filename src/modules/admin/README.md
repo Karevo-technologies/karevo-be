@@ -29,7 +29,7 @@ This is the API for the Karevo internal console (`karevo-admin`). Karevo staff u
 | POST | `/admin/auth/refresh`, `/admin/auth/logout` | — | Refresh cookie |
 | GET | `/admin/me` | all | Signed-in admin |
 | GET | `/admin/overview` | all | KPI cards; aggregates only, cached for 1 minute |
-| POST | `/admin/orgs` | super_admin, ops_support | Create an organisation (`pending`) and invite its first admin; returns `inviteUrl` (D-26) |
+| POST | `/admin/orgs` | super_admin, ops_support | Create an organisation (`pending`) and invite its first admin by email; returns `inviteExpiresAt`, never the link (D-26) |
 | GET | `/admin/orgs?status=&submitted=&q=&cursor=` | super_admin, ops_support | Organisation list; `q` matches the name. `status=pending&submitted=true` is the review queue |
 | GET | `/admin/orgs/:id` | super_admin, ops_support | Detail: members, documents and activity counts |
 | GET | `/admin/orgs/:id/documents/:type` | super_admin, ops_support | One uploaded document, as a file. **Logged** as `org.document_view` |

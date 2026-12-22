@@ -92,9 +92,9 @@ export class OrgService {
         : await tx.orgMember.create({
             data: { orgId: me.orgId, name: dto.name, email: dto.email, role: dto.role, invitedById: me.id },
           });
-      const inviteUrl = await this.invites.issue(member, org.name, tx);
+      const invite = await this.invites.issue(member, org.name, tx);
       await this.activity.recordOrg(me.orgId, me.id, 'Member Invited', `${dto.name} (${dto.email}) was invited as ${dto.role}`, 'info', tx);
-      return { member: toMemberView(member), inviteUrl };
+      return { member: toMemberView(member), inviteExpiresAt: invite.expiresAt.toISOString() };
     });
   }
 
@@ -103,8 +103,8 @@ export class OrgService {
       const member = await tx.orgMember.findFirst({ where: { id: memberId, orgId: me.orgId }, include: { org: true } });
       if (!member) throw AppException.notFound('Member');
       if (member.status !== 'invited') throw AppException.conflict('This person has already accepted their invite.');
-      const inviteUrl = await this.invites.issue(member, member.org.name, tx);
-      return { member: toMemberView(member), inviteUrl };
+      const invite = await this.invites.issue(member, member.org.name, tx);
+      return { member: toMemberView(member), inviteExpiresAt: invite.expiresAt.toISOString() };
     });
   }
 

@@ -66,7 +66,7 @@ export class AdminOrgsService {
   ) {}
 
   /** Creates an organisation (status pending) and invites its first admin. */
-  async create(admin: RequestAdmin, dto: CreateOrgDto): Promise<{ org: AdminOrgView; inviteUrl: string }> {
+  async create(admin: RequestAdmin, dto: CreateOrgDto): Promise<{ org: AdminOrgView; inviteExpiresAt: string }> {
     await this.assertEmailFree(dto.firstAdmin.email);
     return this.prisma.$transaction(async (tx) => {
       const org = await tx.organisation.create({
@@ -82,13 +82,13 @@ export class AdminOrgsService {
       const member = await tx.orgMember.create({
         data: { orgId: org.id, name: dto.firstAdmin.name, email: dto.firstAdmin.email, role: 'admin' },
       });
-      const inviteUrl = await this.invites.issue(member, org.name, tx);
+      const invite = await this.invites.issue(member, org.name, tx);
       await this.audit.log(
         admin.id,
         { action: 'org.create', targetType: 'organisation', targetId: org.id, reasonCode: dto.reasonCode, note: dto.note, metadata: { firstAdminEmail: member.email } },
         tx,
       );
-      return { org: toAdminOrgView({ ...org, _count: { members: 1 } }), inviteUrl };
+      return { org: toAdminOrgView({ ...org, _count: { members: 1 } }), inviteExpiresAt: invite.expiresAt.toISOString() };
     });
   }
 
@@ -262,15 +262,15 @@ export class AdminOrgsService {
   }
 
   /** Invites another admin for an organisation, e.g. when its only admin has left. */
-  async inviteAdmin(admin: RequestAdmin, id: string, dto: InviteOrgAdminDto): Promise<{ inviteUrl: string }> {
+  async inviteAdmin(admin: RequestAdmin, id: string, dto: InviteOrgAdminDto): Promise<{ inviteExpiresAt: string }> {
     await this.assertEmailFree(dto.email);
     return this.prisma.$transaction(async (tx) => {
       const org = await tx.organisation.findUnique({ where: { id } });
       if (!org) throw AppException.notFound('Organisation');
       const member = await tx.orgMember.create({ data: { orgId: id, name: dto.name, email: dto.email, role: 'admin' } });
-      const inviteUrl = await this.invites.issue(member, org.name, tx);
+      const invite = await this.invites.issue(member, org.name, tx);
       await this.audit.log(admin.id, { action: 'org.invite_admin', targetType: 'organisation', targetId: id, reasonCode: dto.reasonCode, note: dto.note, metadata: { email: dto.email } }, tx);
-      return { inviteUrl };
+      return { inviteExpiresAt: invite.expiresAt.toISOString() };
     });
   }
 

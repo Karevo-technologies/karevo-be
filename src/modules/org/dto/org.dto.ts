@@ -360,11 +360,8 @@ export interface OrgAuthResponse {
 
 export interface InviteResult {
   member: MemberView;
-  /**
-   * Link the invitee opens to set a password. Returned until email delivery is
-   * live, so the inviter can pass it on (docs/DECISIONS.md D-26).
-   */
-  inviteUrl: string;
+  /** When the emailed link stops working. The link itself only goes to the invitee (D-26). */
+  inviteExpiresAt: string;
 }
 
 export interface PatientRef {
