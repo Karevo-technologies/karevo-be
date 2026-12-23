@@ -20,6 +20,7 @@ import { OrgModule } from './modules/org/org.module';
 import { RecordsModule } from './modules/records/records.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { SupportModule } from './modules/support/support.module';
+import { AlertsModule } from './modules/alerts/alerts.module';
 import { SharingModule } from './modules/sharing/sharing.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { SecurityModule } from './security/security.module';
@@ -40,6 +41,7 @@ import { SecurityModule } from './security/security.module';
     SharingModule,
     SettingsModule,
     SupportModule,
+    AlertsModule,
     JobsModule,
     MailModule,
     OrgModule,

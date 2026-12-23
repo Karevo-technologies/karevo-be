@@ -10,7 +10,7 @@ import { Env } from '../../config/env';
 import { CryptoService } from '../../crypto/crypto.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccessTokenResponse } from './dto/auth.dto';
-import { ClientContext, describeDevice } from './device';
+import { ClientContext, deviceOf } from './device';
 
 // lastActiveAt is written at most once a minute per session, not on every request.
 const TOUCH_INTERVAL_MS = 60_000;
@@ -44,9 +44,9 @@ export class SessionService {
     userId: string,
     client: ClientContext,
     db: PrismaService | Prisma.TransactionClient = this.prisma,
-  ): Promise<{ session: Session; refreshToken: string }> {
+  ): Promise<{ session: Session; refreshToken: string; newDevice: boolean }> {
     const secret = this.crypto.randomToken();
-    const { deviceName, detail } = describeDevice(client.userAgent);
+    const { deviceName, detail } = deviceOf(client);
     const session = await db.session.create({
       data: {
         userId,
@@ -60,7 +60,27 @@ export class SessionService {
         expiresAt: this.refreshExpiry(),
       },
     });
-    return { session, refreshToken: `${session.id}.${secret}` };
+    const newDevice = await this.rememberDevice(userId, client.deviceToken, db);
+    return { session, refreshToken: `${session.id}.${secret}`, newDevice };
+  }
+
+  /**
+   * Notes this browser's device cookie (D-45). True when the browser is new to an
+   * account that already knew another one: a sign-up, or the first sign-in after
+   * this shipped, alerts no one.
+   */
+  private async rememberDevice(
+    userId: string,
+    token: string | undefined,
+    db: PrismaService | Prisma.TransactionClient,
+  ): Promise<boolean> {
+    if (!token) return false;
+    const tokenHash = this.crypto.sha256(token);
+    const seen = await db.knownDevice.updateMany({ where: { userId, tokenHash }, data: { lastSeenAt: new Date() } });
+    if (seen.count > 0) return false;
+    const known = await db.knownDevice.count({ where: { userId } });
+    await db.knownDevice.createMany({ data: [{ userId, tokenHash }], skipDuplicates: true });
+    return known > 0;
   }
 
   async issueAccessToken(userId: string, sessionId: string): Promise<AccessTokenResponse> {

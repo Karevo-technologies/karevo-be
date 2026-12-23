@@ -8,7 +8,7 @@ import { Env } from '../../config/env';
 import { CryptoService } from '../../crypto/crypto.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SecurityLogService } from '../../security/security-log.service';
-import { ClientContext, describeDevice } from '../auth/device';
+import { ClientContext, deviceOf } from '../auth/device';
 import { ADMIN_SESSION, AdminAccessTokenPayload, RequestAdmin } from './admin-context';
 
 /**
@@ -41,7 +41,7 @@ export class AdminSessionService {
   }
 
   create(adminId: string, client: ClientContext) {
-    return this.store.create(adminId, { ...client, deviceName: describeDevice(client.userAgent).deviceName });
+    return this.store.create(adminId, { ...client, deviceName: deviceOf(client).deviceName });
   }
 
   async issueAccessToken(adminId: string, sessionId: string) {

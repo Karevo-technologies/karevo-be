@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { Env } from '../../config/env';
+import { AppleIdentityService } from './apple-identity';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { EmailCodeService } from './email-codes';
@@ -29,12 +30,13 @@ import { SessionService } from './session.service';
     SessionService,
     PasswordPolicyService,
     GoogleIdentityService,
+    AppleIdentityService,
     EmailCodeService,
     { provide: APP_GUARD, useClass: JwtAuthGuard },
   ],
   // SettingsModule uses SessionService for the Devices endpoints; AccountModule uses PasswordPolicyService,
-  // and GoogleIdentityService to confirm sensitive changes on accounts made with Google.
+  // and GoogleIdentityService / AppleIdentityService to confirm sensitive changes on accounts made with Google or Apple.
   // OrgModule uses EmailCodeService for organisation sign-up.
-  exports: [SessionService, PasswordPolicyService, GoogleIdentityService, EmailCodeService, JwtModule],
+  exports: [SessionService, PasswordPolicyService, GoogleIdentityService, AppleIdentityService, EmailCodeService, JwtModule],
 })
 export class AuthModule {}

@@ -75,7 +75,7 @@ describe('OrgPatientsService.uploadRecord', () => {
     };
     prisma.$transaction = jest.fn(async (cb: (tx: unknown) => unknown) => cb(prisma));
     const activity = { record: jest.fn(), recordOrg: jest.fn() };
-    const service = new OrgPatientsService(prisma as PrismaService, crypto, activity as unknown as ActivityService);
+    const service = new OrgPatientsService(prisma as PrismaService, crypto, activity as unknown as ActivityService, { recordRequest: jest.fn() } as never);
     return { service, prisma };
   }
 

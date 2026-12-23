@@ -32,6 +32,13 @@ export class UpdateMeDto {
  */
 const GoogleCode = () => applyDecorators(IsOptional(), IsString(), Length(10, 2048));
 
+/**
+ * For an account made with Apple that has no password: a fresh ID token from
+ * Apple's popup, for the same Apple ID. Checked with the nonce cookie from
+ * GET /auth/apple/nonce.
+ */
+const AppleIdToken = () => applyDecorators(IsOptional(), IsString(), Length(20, 5000));
+
 export class ChangePasswordDto {
   /** Required when the account has a password. */
   @IsOptional()
@@ -42,6 +49,10 @@ export class ChangePasswordDto {
   /** Instead of currentPassword, for an account without one: sets its first password. */
   @GoogleCode()
   googleCode?: string;
+
+  /** Or, for an account made with Apple: a fresh Apple ID token. */
+  @AppleIdToken()
+  appleIdToken?: string;
 
   @IsString()
   @MinLength(PASSWORD_MIN, { message: PASSWORD_MESSAGE })
@@ -63,6 +74,10 @@ export class SetPinDto {
   /** Instead of `password`, for an account without one. */
   @GoogleCode()
   googleCode?: string;
+
+  /** Or, for an account made with Apple: a fresh Apple ID token. */
+  @AppleIdToken()
+  appleIdToken?: string;
 
   @Matches(PIN_REGEX, { message: PIN_MESSAGE })
   newPin: string;
@@ -89,6 +104,10 @@ export class SetTwoFactorDto {
   /** Instead of `password`, for an account without one. */
   @GoogleCode()
   googleCode?: string;
+
+  /** Or, for an account made with Apple: a fresh Apple ID token. */
+  @AppleIdToken()
+  appleIdToken?: string;
 }
 
 export class ConfirmTwoFactorDto {
@@ -106,6 +125,10 @@ export class DeactivateDto {
   /** Instead of `password`, for an account without one. */
   @GoogleCode()
   googleCode?: string;
+
+  /** Or, for an account made with Apple: a fresh Apple ID token. */
+  @AppleIdToken()
+  appleIdToken?: string;
 }
 
 export interface TwoFactorSetupResponse {

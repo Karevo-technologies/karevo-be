@@ -72,6 +72,17 @@ Enabling and confirming 2FA is in the account module (D-01).
 - In one transaction: updates `passwordHash`, sets `hasPassword`, sets `emailVerifiedAt` if it was empty (the link proved the address), marks the token used, revokes all of the user's sessions, and records an `auth` event "Password reset".
 - Then emails "your password was changed", so the owner hears about a reset they didn't make.
 
+## Sign in with Apple (D-45)
+
+- `GET /auth/apple/nonce` gives the browser a one-time nonce and keeps it in a 10-minute httpOnly cookie (`karevo_an`, path /api/v1). The app passes it to Apple's popup, and Apple copies it into the ID token.
+- `POST /auth/apple` `{ idToken, name? }`: `AppleIdentityService` checks the token's RS256 signature against https://appleid.apple.com/auth/keys (cached for an hour), the issuer, `APPLE_CLIENT_ID` as audience, expiry, a verified email and the nonce, then spends the cookie. Then it works like `POST /auth/google`: sign in, 2FA challenge, a new account (`appleSub`, no usable password), or 409 when the email already has an account.
+- With no password, `PUT /me/password`, `PUT /me/pin` and `POST /me/deactivate` take `appleIdToken` from a fresh Apple sign-in instead, with a new nonce.
+- `APPLE_CLIENT_ID` empty: both answer 503 and the app hides the button.
+
+## New sign-in alerts (D-45)
+
+Patient sign-ins (password, Google, Apple, 2FA, email code) set `karevo_dev`, a random httpOnly cookie under /api/v1/auth that lasts 400 days. `SessionService.create` keeps its hash in `KnownDevice` and reports `newDevice` when the browser is new to an account that already knew another. `AuthService` then calls `AlertsService.newSignIn`, which emails and pushes per the person's Notifications switches (`src/modules/alerts/README.md`).
+
 ## Still to do here
 
 - IP-to-city lookup for `session.location`, currently `null`.

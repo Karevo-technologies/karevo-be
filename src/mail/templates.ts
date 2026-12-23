@@ -281,6 +281,36 @@ export function supportReply(to: string, name: string, ref: number, url: string)
   };
 }
 
+/**
+ * An organisation asked to see the patient's records (D-45). Names the
+ * organisation, never the reason it gave: that can hold health details.
+ */
+export function recordRequest(to: string, name: string, orgName: string, url: string): OutgoingMail {
+  const org = oneLine(orgName, 120);
+  const intro = `${org} asked to see your Karevo records.`;
+  const next = 'Open Karevo to approve or decline. Nothing is shared until you approve.';
+  const unknown = "Don't recognise this organisation? Decline the request.";
+  return {
+    to,
+    subject: `${org} asked to see your records`,
+    text: [greeting(name), '', intro, next, '', url, '', unknown].join('\n'),
+    html: layout(`${org} asked to see your records`, p(esc(greeting(name))) + p(esc(intro)) + p(esc(next)) + button(url, 'Review the request') + small(esc(unknown))),
+  };
+}
+
+/** A browser this account hasn't used before signed in (D-45). */
+export function newSignIn(to: string, name: string, device: string, when: string, url: string): OutgoingMail {
+  const intro = `Someone signed in to your Karevo account on ${oneLine(device, 80)}, ${when}.`;
+  const yours = "If this was you, there's nothing to do.";
+  const notYou = "If it wasn't you, change your password now and sign out the devices you don't recognise.";
+  return {
+    to,
+    subject: 'New sign-in to your Karevo account',
+    text: [greeting(name), '', intro, '', yours, notYou, '', url].join('\n'),
+    html: layout('New sign-in to your Karevo account', p(esc(greeting(name))) + p(esc(intro)) + p(esc(yours)) + p(esc(notYou)) + button(url, 'Check your devices')),
+  };
+}
+
 /** A Karevo staff member was added to the admin team. */
 export function adminInvite(to: string, name: string, inviteUrl: string): OutgoingMail {
   const intro = "You've been added to Karevo's admin team. Accept the invite to choose your password.";

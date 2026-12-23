@@ -136,6 +136,8 @@ model User {
   avatar             String?
   /// Google account id (`sub`) after signing up with Google. Never re-linked to another account.
   googleSub          String?   @unique
+  /// Apple account id (`sub`) after signing up with Apple. Never re-linked to another account.
+  appleSub           String?   @unique
   /// Stored lower-cased; uniqueness is case-insensitive by construction.
   email              String    @unique
   /// When the user proved they can read `email`: a sign-up or sign-in code, a password reset link, or Google.
@@ -178,6 +180,8 @@ model User {
   recordAccesses RecordAccessEvent[]
   supportTickets SupportTicket[]
   legalAccepts   LegalAcceptance[]
+  pushSubs       PushSubscription[]
+  knownDevices   KnownDevice[]
 }
 
 /// One row per refresh token family; this is what the Devices list shows.
@@ -882,4 +886,32 @@ model FeatureFlag {
   updatedAt   DateTime   @updatedAt
   updatedById String?    @db.Uuid
   updatedBy   AdminUser? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+}
+
+/// A browser or installed app that accepted push alerts (Web Push). Deleted when the push service says it's gone.
+model PushSubscription {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// The push service's URL for this browser. Only known push services are accepted, so the API never calls other hosts.
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  /// e.g. "Chrome on Android", from the browser that subscribed.
+  deviceName String
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// A browser that has signed in to this account before, by the hash of its long-lived device cookie (D-45).
+/// A sign-in from a browser not listed here sends a new sign-in alert.
+model KnownDevice {
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash   String
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+
+  @@id([userId, tokenHash])
 }

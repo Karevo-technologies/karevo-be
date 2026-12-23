@@ -8,7 +8,7 @@ import { Env } from '../../config/env';
 import { CryptoService } from '../../crypto/crypto.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SecurityLogService } from '../../security/security-log.service';
-import { ClientContext, describeDevice } from '../auth/device';
+import { ClientContext, deviceOf } from '../auth/device';
 import { ORG_SESSION, OrgAccessTokenPayload, RequestOrgMember } from './org-context';
 
 @Injectable()
@@ -35,7 +35,7 @@ export class OrgSessionService {
   }
 
   create(memberId: string, client: ClientContext) {
-    return this.store.create(memberId, { ...client, deviceName: describeDevice(client.userAgent).deviceName });
+    return this.store.create(memberId, { ...client, deviceName: deviceOf(client).deviceName });
   }
 
   async issueAccessToken(memberId: string, sessionId: string) {

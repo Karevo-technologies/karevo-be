@@ -1,4 +1,5 @@
-import { IsEmail, IsJWT, IsOptional, IsString, Length, Matches, MaxLength, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsEmail, IsJWT, IsOptional, IsString, Length, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { UserView } from '../../../common/presenters/user.presenter';
 import {
   NIN_MESSAGE,
@@ -94,6 +95,31 @@ export class GoogleAuthDto {
   @IsString()
   @Length(10, 2048)
   code: string;
+}
+
+export class AppleNameDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  firstName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  lastName?: string;
+}
+
+export class AppleAuthDto {
+  /** `authorization.id_token` from Sign in with Apple JS (popup mode) */
+  @IsString()
+  @Length(20, 5000)
+  idToken: string;
+
+  /** `user.name` from Apple's answer. Apple only sends it the first time someone signs in. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AppleNameDto)
+  name?: AppleNameDto;
 }
 
 export class TwoFactorVerifyDto {
