@@ -95,6 +95,8 @@ async function setup(userOverrides: Record<string, unknown> = {}) {
     spendSignupToken: jest.fn(async () => undefined),
   };
   const security = { record: jest.fn() };
+  const flags = { assertOn: jest.fn(async () => undefined) };
+  const legal = { acceptCurrent: jest.fn(async () => undefined) };
   return {
     service: new AuthService(
       prisma as PrismaService,
@@ -107,7 +109,11 @@ async function setup(userOverrides: Record<string, unknown> = {}) {
       google as unknown as GoogleIdentityService,
       emailCodes as unknown as EmailCodeService,
       security as never,
+      flags as never,
+      legal as never,
     ),
+    flags,
+    legal,
     security,
     prisma,
     sessions,
@@ -325,6 +331,21 @@ describe('AuthService.register', () => {
     expect(prisma.user.create).not.toHaveBeenCalled();
   });
 
+  it('records the terms they agreed to on the last sign-up step', async () => {
+    const { service, prisma, legal } = await setup();
+    await service.register(form, client);
+    const userId = (await prisma.user.create.mock.results[0].value).id;
+    expect(legal.acceptCurrent).toHaveBeenCalledWith({ kind: 'patient', userId }, prisma);
+  });
+
+  it('refuses while patient sign-ups are paused', async () => {
+    const { service, prisma, flags } = await setup();
+    flags.assertOn.mockRejectedValueOnce(new Error('paused'));
+    await expect(service.register(form, client)).rejects.toThrow('paused');
+    expect(flags.assertOn).toHaveBeenCalledWith('patient_signup');
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
   it('still stores a NIN when one is given', async () => {
     const { service, prisma } = await setup();
     const { body } = await service.register({ ...form, nin: NIN }, client);
@@ -470,6 +491,20 @@ describe('AuthService.loginWithGoogle', () => {
     expect(prisma.user.create).not.toHaveBeenCalled();
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('while patient sign-ups are paused, refuses a new Google account but still signs in a linked one', async () => {
+    const paused = await setup();
+    paused.flags.assertOn.mockRejectedValue(new Error('paused'));
+    paused.google.identityFromCode.mockResolvedValue(identity({ email: 'new@example.com' }));
+    await expect(paused.service.loginWithGoogle({ code: 'one-time-code' }, client)).rejects.toThrow('paused');
+    expect(paused.flags.assertOn).toHaveBeenCalledWith('patient_signup');
+    expect(paused.prisma.user.create).not.toHaveBeenCalled();
+
+    const linked = await setup({ googleSub: GOOGLE_SUB });
+    linked.flags.assertOn.mockRejectedValue(new Error('paused'));
+    linked.google.identityFromCode.mockResolvedValue(identity());
+    await expect(linked.service.loginWithGoogle({ code: 'one-time-code' }, client)).resolves.toMatchObject({ kind: 'session' });
   });
 
   it('creates an account for a new Google user, without a usable password or NIN', async () => {

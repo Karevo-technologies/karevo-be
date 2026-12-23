@@ -186,10 +186,9 @@ These are in the admin spec, but neither frontend has finished screens for them 
 
 - data-subject requests (export and erasure), security alerts, anomaly flags
 - freezing accounts with four-eyes approval (a second admin must confirm)
-- support tickets, feature flags, consent and terms versioning, broadcasts
 - doctor credentials, file uploads, organisation-registered patients (Q3)
 
-In `karevo-admin`, the Orgs & Doctors, Users and Support pages are still placeholders. The Records and Compliance pages are built against mock data.
+In `karevo-admin`, support tickets, feature flags, terms versioning and broadcasts are built (D-44, the Support page). The Records and Compliance pages are built against mock data.
 
 ## 6. Build order
 

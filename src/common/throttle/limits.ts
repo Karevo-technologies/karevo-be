@@ -26,4 +26,8 @@ export const LIMITS = {
   /** Admin audit searches (admin spec §6: monitor bulk searching). */
   adminAudit: { default: { limit: 60, ttl: 15 * MINUTE } },
   shareTokenCreate: { default: { limit: 20, ttl: 60 * MINUTE } },
+  /** New support requests, per account. */
+  supportCreate: { default: { limit: 5, ttl: 60 * MINUTE } },
+  /** Replies on support requests, per account. */
+  supportReply: { default: { limit: 30, ttl: 15 * MINUTE } },
 };

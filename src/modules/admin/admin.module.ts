@@ -9,13 +9,15 @@ import { AdminOrgsService } from './admin-orgs.service';
 import { AdminOversightService } from './admin-oversight.service';
 import { AdminSecurityService } from './admin-security.service';
 import { AdminSessionService } from './admin-session.service';
+import { AdminSupportController } from './admin-support.controller';
+import { AdminSupportService } from './admin-support.service';
 import { AdminTeamService } from './admin-team.service';
 import { AdminUsersService } from './admin-users.service';
 
 /** The super admin dashboard's API under /api/v1/admin (karevo-admin). */
 @Module({
   imports: [OrgModule],
-  controllers: [AdminAuthController, AdminController],
+  controllers: [AdminAuthController, AdminController, AdminSupportController],
   providers: [
     AdminAuthService,
     AdminSessionService,
@@ -25,6 +27,7 @@ import { AdminUsersService } from './admin-users.service';
     AdminOversightService,
     AdminSecurityService,
     AdminTeamService,
+    AdminSupportService,
     { provide: APP_GUARD, useClass: AdminAuthGuard },
   ],
 })

@@ -6,6 +6,7 @@ import { AppException } from '../../common/errors/app.exception';
 import { CryptoService } from '../../crypto/crypto.service';
 import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { FeatureFlagsService } from '../support/feature-flags.service';
 import { SecurityLogService } from '../../security/security-log.service';
 import { ClientContext } from '../auth/device';
 import { EMAIL_CODE_MINUTES, EmailCodeService } from '../auth/email-codes';
@@ -55,6 +56,7 @@ export class OrgAuthService {
     private readonly security: SecurityLogService,
     private readonly jwt: JwtService,
     private readonly twoFactor: OrgTwoFactorService,
+    private readonly flags: FeatureFlagsService,
   ) {}
 
   /**
@@ -62,6 +64,7 @@ export class OrgAuthService {
    * already in use gets an email saying so, and the response is the same.
    */
   async startSignup(dto: StartOrgSignupDto): Promise<void> {
+    await this.flags.assertOn('org_signup');
     const existing = await this.prisma.orgMember.findUnique({ where: { email: dto.email }, select: { name: true } });
     const code = await this.emailCodes.issue('org_signup', dto.email, { decoy: !!existing });
     if (existing) await this.mail.sendOrgAccountExists(dto.email, existing.name);
@@ -76,6 +79,7 @@ export class OrgAuthService {
   /** Sign-up step 3: creates the organisation as `pending`, with this person as its first admin, and signs them in. */
   async register(dto: RegisterOrgDto, client: ClientContext): Promise<{ body: OrgAuthResponse; refreshToken: string }> {
     await this.emailCodes.assertSignupToken(dto.email, dto.signupToken, 'org_signup');
+    await this.flags.assertOn('org_signup');
     if (await this.passwordPolicy.isBreached(dto.password)) {
       throw AppException.validation({ password: 'This password is too common. Choose another.' });
     }
