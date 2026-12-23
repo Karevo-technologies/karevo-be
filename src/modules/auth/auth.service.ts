@@ -6,6 +6,8 @@ import { toUserView } from '../../common/presenters/user.presenter';
 import { CryptoService } from '../../crypto/crypto.service';
 import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { FeatureFlagsService } from '../support/feature-flags.service';
+import { LegalService } from '../support/legal.service';
 import { SecurityLogService } from '../../security/security-log.service';
 import { ClientContext, describeDevice } from './device';
 import { User } from '@prisma/client';
@@ -59,6 +61,8 @@ export class AuthService {
     private readonly google: GoogleIdentityService,
     private readonly emailCodes: EmailCodeService,
     private readonly security: SecurityLogService,
+    private readonly flags: FeatureFlagsService,
+    private readonly legal: LegalService,
   ) {}
 
   /**
@@ -68,6 +72,7 @@ export class AuthService {
    * are the same either way, so this can't reveal who has an account.
    */
   async startSignup(dto: StartSignupDto): Promise<void> {
+    await this.flags.assertOn('patient_signup');
     const existing = await this.prisma.user.findUnique({ where: { email: dto.email }, select: { name: true } });
     const code = await this.emailCodes.issue('signup', dto.email, { decoy: !!existing });
     if (existing) await this.mail.sendAccountExists(dto.email, existing.name);
@@ -83,6 +88,7 @@ export class AuthService {
   async register(dto: RegisterDto, client: ClientContext): Promise<{ body: AuthResponse; refreshToken: string }> {
     // Fail fast on an expired confirmation; the token is spent with the account, below.
     await this.emailCodes.assertSignupToken(dto.email, dto.signupToken);
+    await this.flags.assertOn('patient_signup');
 
     if (await this.passwordPolicy.isBreached(dto.password)) {
       throw AppException.validation({ password: 'This password is too common. Choose another.' });
@@ -122,6 +128,8 @@ export class AuthService {
           ...(ninEnc && ninLast4 && { linkedIds: { create: { type: 'nin', numberEnc: ninEnc, numberLast4: ninLast4 } } }),
         },
       });
+      // They ticked "I agree to the Terms of Service and Privacy Policy" on the last sign-up step.
+      await this.legal.acceptCurrent({ kind: 'patient', userId: user.id }, tx);
       const { session, refreshToken } = await this.sessions.create(user.id, client, tx);
       await this.activity.record(user.id, 'create', 'Account created', this.where(session), tx);
       return { user, session, refreshToken };
@@ -252,6 +260,8 @@ export class AuthService {
   }
 
   private async createGoogleAccount(google: GoogleIdentity, client: ClientContext): Promise<LoginResult> {
+    // Google sign-in for existing accounts keeps working; only new accounts pause.
+    await this.flags.assertOn('patient_signup');
     // No password yet (hasPassword false): store the hash of a random secret nobody knows.
     // Profile settings or "Forgot password" can set a real one.
     const [passwordHash, karevoId] = await Promise.all([

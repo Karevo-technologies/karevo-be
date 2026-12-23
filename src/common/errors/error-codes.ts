@@ -20,6 +20,8 @@ export enum ErrorCode {
   RATE_LIMITED = 'RATE_LIMITED',
   // The email provider refused or timed out (503); the client may retry.
   EMAIL_NOT_SENT = 'EMAIL_NOT_SENT',
+  /** Karevo switched this off for a while from the super admin Support page (503). */
+  FEATURE_PAUSED = 'FEATURE_PAUSED',
   NOT_IMPLEMENTED = 'NOT_IMPLEMENTED',
   INTERNAL_ERROR = 'INTERNAL_ERROR',
 }

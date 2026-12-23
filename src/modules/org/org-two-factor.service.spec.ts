@@ -85,6 +85,7 @@ function setup(extra: Record<string, unknown> = {}) {
     security as never,
     jwt,
     twoFactor,
+    { assertOn: jest.fn(async () => undefined) } as never,
   );
   return { twoFactor, auth, member, prisma, security, sessions, verify, mail, activity };
 }

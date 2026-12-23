@@ -76,10 +76,13 @@ Any other transition returns `409`. **Approving needs submitted documents** (D-3
 
 Super admins manage Karevo staff from the Team page. `POST /admin/admins` and `POST /admin/admins/:id/invite` email the invitee a link to `ADMIN_DASHBOARD_URL/auth/accept-invite?token=…` and return only `inviteExpiresAt`, never the link (D-26). The link works once, for 7 days, and a new invite cancels the old one.
 
+## Support page
+
+Help requests, announcements, terms versions and feature switches: see the [support module README](../support/README.md).
+
 ## Not built yet
 
 These are in the admin spec, but the console has no finished screens for them yet (plan §5, "After the beta"):
 
 - data-subject requests (export and erasure), security alerts, anomaly flags
 - freezing accounts with four-eyes approval
-- support tickets, feature flags, consent and terms versioning, broadcasts

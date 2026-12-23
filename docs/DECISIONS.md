@@ -421,3 +421,12 @@ With two-factor required (D-42), a lost phone shouldn't mean waiting for an admi
 - **Where they work:** in place of the app code at sign-in (`/org/auth/2fa/verify`), to move to a new phone, and for new backup codes. Each works once, and sign-in stays limited to 5 tries in 15 minutes.
 - **Using one** is logged (`backup_code_used` in the security log, and the organisation's Activity page), and the person is emailed with how many are left, in case it wasn't them. The dashboard then sends them to Account security to move to a new phone.
 - Turning two-factor off and any reset delete the codes.
+
+### D-44 · Support requests, announcements, terms versions and feature switches · Decided 2026-12-23
+
+The super admin Support page used sample data. All four parts now work end to end (`src/modules/support/README.md`).
+
+- **Support requests.** Patients (Settings, Help & support) and organisation staff (Help & support) send requests and reply in a thread. Ops / Support and super admins answer from the Support page. Subjects, messages and internal notes are **encrypted at rest**, since people describe health problems in them. The email sent on a reply says only that there is one, with a link: the reply itself never goes by email. Requesters see "Karevo support", not a staff member's name. Limits: 5 new requests an hour, at most 5 unresolved at once, 30 replies per 15 minutes.
+- **Announcements.** Plain text, shown as a banner in the patient app, the organisation dashboard, or both, for 1 to 30 days or until ended. Each person can hide one on their device. Only super admins publish or end them.
+- **Terms of Service and Privacy Policy versions.** A super admin publishes a version (document, audience, version, what changed, full text). The newest is current, and everyone in that audience who hasn't accepted it gets a prompt they can't dismiss: accept, or sign out. Every acceptance is kept (who, which version, when). New patients accept the current versions when they tick "I agree" at sign-up. Until a version is published, nobody is prompted and the app shows its built-in text. The prompt is in the apps; the API doesn't block other routes until it is accepted.
+- **Feature switches** are on/off kill switches the API enforces: new patient sign-ups (email and Google), new organisation registrations, and new support requests. Off answers `503 FEATURE_PAUSED` with a message to try later. Only super admins flip them, and each change is audited. There are no percentage rollouts: none of these switches could use one.

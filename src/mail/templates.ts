@@ -269,6 +269,18 @@ export function orgReview(to: string, name: string, orgName: string, outcome: Or
   };
 }
 
+/** Karevo support replied. The reply stays in the app: it may hold health details. */
+export function supportReply(to: string, name: string, ref: number, url: string): OutgoingMail {
+  const intro = `Karevo support has replied to your request #${ref}. To keep your details private, the reply isn't in this email.`;
+  const ignore = 'Sign in to Karevo to read it and reply.';
+  return {
+    to,
+    subject: `Karevo support replied to your request #${ref}`,
+    text: [greeting(name), '', intro, '', url, '', ignore].join('\n'),
+    html: layout(`A reply to your request #${ref}`, p(esc(greeting(name))) + p(esc(intro)) + button(url, 'Read the reply') + small(ignore)),
+  };
+}
+
 /** A Karevo staff member was added to the admin team. */
 export function adminInvite(to: string, name: string, inviteUrl: string): OutgoingMail {
   const intro = "You've been added to Karevo's admin team. Accept the invite to choose your password.";

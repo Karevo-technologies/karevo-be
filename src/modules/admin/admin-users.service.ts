@@ -10,7 +10,7 @@ import { RequestAdmin } from './admin-context';
 import { AdminAuditService } from './admin-audit.service';
 import { AdminUserView, ListUsersQueryDto, NinDecisionDto } from './dto/admin.dto';
 
-function maskEmail(email: string): string {
+export function maskEmail(email: string): string {
   const [local, domain] = email.split('@');
   return `${local.slice(0, 2)}${'*'.repeat(Math.max(local.length - 2, 1))}@${domain}`;
 }

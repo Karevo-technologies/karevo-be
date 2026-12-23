@@ -176,6 +176,8 @@ model User {
   visitQrTokens  VisitQrToken[]
   visitGrants    VisitGrant[]
   recordAccesses RecordAccessEvent[]
+  supportTickets SupportTicket[]
+  legalAccepts   LegalAcceptance[]
 }
 
 /// One row per refresh token family; this is what the Devices list shows.
@@ -295,6 +297,8 @@ model OrgMember {
   documents       OrgDocument[]
   templates       OrgRecordTemplate[]
   backupCodes     OrgBackupCode[]
+  supportTickets  SupportTicket[]
+  legalAccepts    LegalAcceptance[]
 
   @@index([orgId, status])
 }
@@ -430,10 +434,14 @@ model AdminUser {
   lastLoginAt       DateTime?
   createdAt         DateTime    @default(now())
 
-  invites      AdminInvite[]
-  sessions     AdminSession[]
-  actions      AdminActionLog[]
-  recordAccess RecordAccessEvent[]
+  invites       AdminInvite[]
+  sessions      AdminSession[]
+  actions       AdminActionLog[]
+  recordAccess  RecordAccessEvent[]
+  supportSent   SupportMessage[]
+  broadcasts    Broadcast[]
+  legalVersions LegalVersion[]
+  flagChanges   FeatureFlag[]
 }
 
 model AdminInvite {
@@ -748,4 +756,130 @@ model RecordAttachment {
   /// AES-256-GCM: iv | tag | ciphertext.
   dataEnc   Bytes
   createdAt DateTime     @default(now())
+}
+
+// ---------- Support & Config (super admin Support page) ----------
+
+enum SupportTicketStatus {
+  /// Waiting for Karevo: new, or the requester wrote last.
+  open
+  /// Karevo replied and is waiting for the requester.
+  waiting
+  resolved
+  /// No more replies; the requester opens a new request instead.
+  closed
+}
+
+/// A help request from a patient (userId) or an organisation staff member (memberId); exactly one is set.
+model SupportTicket {
+  id            String              @id @default(uuid()) @db.Uuid
+  /// Short reference shown to people, e.g. #1042.
+  ref           Int                 @unique @default(autoincrement())
+  userId        String?             @db.Uuid
+  user          User?               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  memberId      String?             @db.Uuid
+  member        OrgMember?          @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  subjectEnc    String
+  status        SupportTicketStatus @default(open)
+  /// Karevo staff only; never shown to the requester.
+  noteEnc       String?
+  lastMessageAt DateTime            @default(now())
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  messages SupportMessage[]
+
+  @@index([status, lastMessageAt(sort: Desc)])
+  @@index([userId, lastMessageAt(sort: Desc)])
+  @@index([memberId, lastMessageAt(sort: Desc)])
+}
+
+model SupportMessage {
+  id        String        @id @default(uuid()) @db.Uuid
+  ticketId  String        @db.Uuid
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  /// Set when Karevo staff wrote it; null when the requester did.
+  adminId   String?       @db.Uuid
+  admin     AdminUser?    @relation(fields: [adminId], references: [id], onDelete: SetNull)
+  bodyEnc   String
+  createdAt DateTime      @default(now())
+
+  @@index([ticketId, createdAt])
+}
+
+enum BroadcastAudience {
+  patients
+  orgs
+  everyone
+}
+
+/// An announcement shown as a banner in the patient app and/or the organisation dashboard until it ends.
+model Broadcast {
+  id          String            @id @default(uuid()) @db.Uuid
+  title       String
+  body        String
+  audience    BroadcastAudience
+  createdById String            @db.Uuid
+  createdBy   AdminUser         @relation(fields: [createdById], references: [id])
+  createdAt   DateTime          @default(now())
+  expiresAt   DateTime
+  /// Set when staff end it early.
+  endedAt     DateTime?
+
+  @@index([expiresAt])
+}
+
+enum LegalDocument {
+  terms
+  privacy
+}
+
+enum LegalAudience {
+  patients
+  orgs
+}
+
+/// A published version of the Terms of Service or Privacy Policy. The newest per document and audience is current.
+model LegalVersion {
+  id            String        @id @default(uuid()) @db.Uuid
+  document      LegalDocument
+  audience      LegalAudience
+  /// e.g. "2.0"
+  version       String
+  /// What changed, shown above the text when people are asked to accept it.
+  summary       String
+  body          String
+  publishedAt   DateTime      @default(now())
+  publishedById String        @db.Uuid
+  publishedBy   AdminUser     @relation(fields: [publishedById], references: [id])
+
+  acceptances LegalAcceptance[]
+
+  @@unique([document, audience, version])
+  @@index([document, audience, publishedAt(sort: Desc)])
+}
+
+/// Who accepted which version, and when. Exactly one of userId and memberId is set.
+model LegalAcceptance {
+  id         String       @id @default(uuid()) @db.Uuid
+  versionId  String       @db.Uuid
+  version    LegalVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  userId     String?      @db.Uuid
+  user       User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  memberId   String?      @db.Uuid
+  member     OrgMember?   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  acceptedAt DateTime     @default(now())
+
+  @@unique([versionId, userId])
+  @@unique([versionId, memberId])
+  @@index([acceptedAt(sort: Desc)])
+}
+
+/// On/off switches the API enforces. The list of flags lives in code (feature-flags.ts); a missing row means the default.
+model FeatureFlag {
+  key         String     @id
+  enabled     Boolean
+  updatedAt   DateTime   @updatedAt
+  updatedById String?    @db.Uuid
+  updatedBy   AdminUser? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
 }

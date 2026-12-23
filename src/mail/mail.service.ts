@@ -94,6 +94,12 @@ export class MailService implements OnModuleInit {
     return this.send(mails.orgInvite(opts.to, opts.name, opts.orgName, opts.inviteUrl));
   }
 
+  /** Tells a requester Karevo support replied, with a link to the app's support page (never the reply itself). */
+  sendSupportReply(to: string, name: string, ref: number, app: 'patient' | 'org') {
+    const url = app === 'patient' ? this.link('/dashboard/settings/support') : `${this.orgUrl}/dashboards/organization/support`;
+    return this.send(mails.supportReply(to, name, ref, url));
+  }
+
   /** The invite link for a new Karevo admin (D-26: it goes only to their inbox). */
   sendAdminInvite(to: string, name: string, token: string) {
     const url = `${this.adminUrl}/auth/accept-invite?token=${encodeURIComponent(token)}`;
