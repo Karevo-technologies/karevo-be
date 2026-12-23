@@ -30,4 +30,8 @@ export const LIMITS = {
   supportCreate: { default: { limit: 5, ttl: 60 * MINUTE } },
   /** Replies on support requests, per account. */
   supportReply: { default: { limit: 30, ttl: 15 * MINUTE } },
+  /** Sign in with Apple, like Google. */
+  apple: { default: { limit: 100, ttl: 15 * MINUTE } },
+  /** Turning push alerts on or off on a browser. */
+  push: { default: { limit: 20, ttl: 15 * MINUTE } },
 };

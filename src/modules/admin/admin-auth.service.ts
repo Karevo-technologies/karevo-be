@@ -5,7 +5,7 @@ import { CryptoService } from '../../crypto/crypto.service';
 import { generateTotpSecret, matchTotpStep } from '../../crypto/totp';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SecurityLogService } from '../../security/security-log.service';
-import { ClientContext, describeDevice } from '../auth/device';
+import { ClientContext, deviceOf } from '../auth/device';
 import { ADMIN_SESSION } from './admin-context';
 import { AdminAuditService } from './admin-audit.service';
 import { AdminSessionService } from './admin-session.service';
@@ -110,7 +110,7 @@ export class AdminAuthService {
       targetType: 'admin',
       targetId: admin.id,
       reasonCode: 'auth',
-      metadata: { device: describeDevice(client.userAgent).deviceName },
+      metadata: { device: deviceOf(client).deviceName },
     });
     const tokens = await this.sessions.issueAccessToken(admin.id, session.id);
     return { body: { ...tokens, admin: toAdminView(admin) }, refreshToken };

@@ -27,6 +27,14 @@ services:
         value: "false"
       - key: DATABASE_URL
         sync: false
+      # Sign in with Apple's Services ID; empty switches it off (D-45).
+      - key: APPLE_CLIENT_ID
+        sync: false
+      # Push alerts (D-45): npx web-push generate-vapid-keys. Empty switches push off.
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
       - key: CORS_ORIGINS
         sync: false
       - key: ORG_DASHBOARD_URL

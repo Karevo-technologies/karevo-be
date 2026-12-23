@@ -14,6 +14,7 @@ describe('AccountService', () => {
   let crypto: any;
   let activity: any;
   let google: { identityFromCode: jest.Mock };
+  let apple: { identityFromToken: jest.Mock };
   let mail: { sendInBackground: jest.Mock; sendPasswordChanged: jest.Mock };
   let security: { record: jest.Mock };
 
@@ -51,6 +52,7 @@ describe('AccountService', () => {
       record: jest.fn(),
     };
     google = { identityFromCode: jest.fn() };
+    apple = { identityFromToken: jest.fn() };
     mail = { sendInBackground: jest.fn(), sendPasswordChanged: jest.fn() };
     security = { record: jest.fn() };
     service = new AccountService(
@@ -61,6 +63,7 @@ describe('AccountService', () => {
       google as unknown as GoogleIdentityService,
       mail as unknown as MailService,
       security as never,
+      apple as never,
     );
   });
 

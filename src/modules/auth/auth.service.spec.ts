@@ -37,6 +37,7 @@ async function setup(userOverrides: Record<string, unknown> = {}) {
     ninStatus: 'verified',
     twoFactorEnabled: false,
     googleSub: null as string | null,
+    appleSub: null as string | null,
     emailVerifiedAt: new Date('2026-01-01T00:00:00Z') as Date | null,
     hasPassword: true,
     deactivatedAt: null,
@@ -48,6 +49,7 @@ async function setup(userOverrides: Record<string, unknown> = {}) {
       findUnique: jest.fn(async ({ where }) =>
         where.email === user.email ||
         (where.googleSub && where.googleSub === user.googleSub) ||
+        (where.appleSub && where.appleSub === user.appleSub) ||
         (where.id && where.id === user.id)
           ? user
           : null,
@@ -97,6 +99,8 @@ async function setup(userOverrides: Record<string, unknown> = {}) {
   const security = { record: jest.fn() };
   const flags = { assertOn: jest.fn(async () => undefined) };
   const legal = { acceptCurrent: jest.fn(async () => undefined) };
+  const apple = { identityFromToken: jest.fn() };
+  const alerts = { newSignIn: jest.fn(), recordRequest: jest.fn() };
   return {
     service: new AuthService(
       prisma as PrismaService,
@@ -111,9 +115,13 @@ async function setup(userOverrides: Record<string, unknown> = {}) {
       security as never,
       flags as never,
       legal as never,
+      apple as never,
+      alerts as never,
     ),
     flags,
     legal,
+    apple,
+    alerts,
     security,
     prisma,
     sessions,
@@ -549,5 +557,117 @@ describe('displayName', () => {
 
   it('caps the name at 100 characters', () => {
     expect(displayName('a'.repeat(150), 'ada@example.com')).toHaveLength(100);
+  });
+});
+
+describe('AuthService.loginWithApple', () => {
+  const APPLE_SUB = '001234.0a1b2c3d4e5f.1234';
+  const TOKEN = 'apple-id-token-from-the-popup';
+  const identity = (overrides: Record<string, unknown> = {}) => ({ sub: APPLE_SUB, email: valid.email, privateEmail: false, ...overrides });
+
+  it('signs in the account already made with this Apple ID, checking the nonce', async () => {
+    const { service, apple, sessions, activity } = await setup({ appleSub: APPLE_SUB, hasPassword: false });
+    apple.identityFromToken.mockResolvedValue(identity());
+
+    const result = await service.loginWithApple({ idToken: TOKEN }, client, 'nonce-1');
+
+    expect(apple.identityFromToken).toHaveBeenCalledWith(TOKEN, 'nonce-1');
+    expect(result.kind).toBe('session');
+    expect(sessions.create).toHaveBeenCalled();
+    expect(activity.record).toHaveBeenCalledWith(expect.any(String), 'auth', 'Signed in with Apple', expect.anything());
+  });
+
+  it('asks for the 2FA code when that account has 2FA on', async () => {
+    const { service, apple, sessions } = await setup({ appleSub: APPLE_SUB, hasPassword: false, twoFactorEnabled: true });
+    apple.identityFromToken.mockResolvedValue(identity());
+    expect((await service.loginWithApple({ idToken: TOKEN }, client, 'n')).kind).toBe('challenge');
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a deactivated account', async () => {
+    const { service, apple } = await setup({ appleSub: APPLE_SUB, deactivatedAt: new Date() });
+    apple.identityFromToken.mockResolvedValue(identity());
+    await expectInvalidCredentials(service.loginWithApple({ idToken: TOKEN }, client, 'n'));
+  });
+
+  it('does not link an Apple ID to an existing account with the same email (409)', async () => {
+    const { service, apple, prisma, sessions } = await setup();
+    apple.identityFromToken.mockResolvedValue(identity());
+
+    const err = await service.loginWithApple({ idToken: TOKEN }, client, 'n').catch((e) => e);
+
+    expect(err).toBeInstanceOf(AppException);
+    expect((err as AppException).getStatus()).toBe(409);
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('creates an account with the name Apple gave, a verified email and no usable password or NIN', async () => {
+    const { service, apple, prisma, activity } = await setup();
+    apple.identityFromToken.mockResolvedValue(identity({ email: 'new@example.com' }));
+
+    const result = await service.loginWithApple({ idToken: TOKEN, name: { firstName: 'Chidi', lastName: 'Okeke' } }, client, 'n');
+
+    expect(result.kind).toBe('session');
+    const data = prisma.user.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({
+      email: 'new@example.com',
+      name: 'Chidi Okeke',
+      appleSub: APPLE_SUB,
+      hasPassword: false,
+      ninStatus: 'not_provided',
+      preferences: { create: {} },
+    });
+    expect(data.emailVerifiedAt).toBeInstanceOf(Date);
+    expect(data.googleSub).toBeUndefined();
+    expect(activity.record).toHaveBeenCalledWith(expect.any(String), 'create', 'Account created with Apple', expect.anything(), expect.anything());
+  });
+
+  it('names a Hide My Email account "Karevo user" when Apple sent no name', async () => {
+    const { service, apple, prisma } = await setup();
+    apple.identityFromToken.mockResolvedValue(identity({ email: 'x7k2m9abcd@privaterelay.appleid.com', privateEmail: true }));
+    await service.loginWithApple({ idToken: TOKEN }, client, 'n');
+    expect(prisma.user.create.mock.calls[0][0].data.name).toBe('Karevo user');
+  });
+
+  it('while patient sign-ups are paused, refuses a new Apple account but still signs in an existing one', async () => {
+    const paused = await setup();
+    paused.flags.assertOn.mockRejectedValue(new Error('paused'));
+    paused.apple.identityFromToken.mockResolvedValue(identity({ email: 'new@example.com' }));
+    await expect(paused.service.loginWithApple({ idToken: TOKEN }, client, 'n')).rejects.toThrow('paused');
+    expect(paused.prisma.user.create).not.toHaveBeenCalled();
+
+    const existing = await setup({ appleSub: APPLE_SUB, hasPassword: false });
+    existing.flags.assertOn.mockRejectedValue(new Error('paused'));
+    existing.apple.identityFromToken.mockResolvedValue(identity());
+    await expect(existing.service.loginWithApple({ idToken: TOKEN }, client, 'n')).resolves.toMatchObject({ kind: 'session' });
+  });
+
+  it('points a Google sign-in at Apple when the email belongs to an account made with Apple', async () => {
+    const { service, google } = await setup({ appleSub: APPLE_SUB, hasPassword: false });
+    google.identityFromCode.mockResolvedValue({ sub: 'google-sub', email: valid.email, name: 'Ada' });
+    const err = await service.loginWithGoogle({ code: 'one-time-code' }, client).catch((e) => e);
+    expect((err as AppException).getStatus()).toBe(409);
+    expect((err as AppException).message).toMatch(/Continue with Apple/);
+  });
+});
+
+describe('AuthService new sign-in alerts (D-45)', () => {
+  it('alerts the account when a browser new to it signs in', async () => {
+    const { service, sessions, alerts } = await setup();
+    (sessions.create as jest.Mock).mockResolvedValueOnce({
+      session: { id: 's-2', deviceName: 'Safari on iOS', location: null },
+      refreshToken: 's-2.secret',
+      newDevice: true,
+    });
+    await service.login(valid, client);
+    expect(alerts.newSignIn).toHaveBeenCalledWith(expect.any(String), 'Safari on iOS');
+  });
+
+  it('stays quiet for a browser the account knows', async () => {
+    const { service, alerts } = await setup();
+    await service.login(valid, client);
+    expect(alerts.newSignIn).not.toHaveBeenCalled();
   });
 });

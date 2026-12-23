@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, HttpStatus, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -10,9 +10,11 @@ import { endsSession } from '../../common/sessions/refresh-rotation';
 import { LIMITS } from '../../common/throttle/limits';
 import { Env } from '../../config/env';
 import { AuthService } from './auth.service';
-import { clientContext } from './device';
+import { deviceToken, issueAppleNonce, takeAppleNonce } from './browser-cookies';
+import { ClientContext, clientContext } from './device';
 import {
   AccessTokenResponse,
+  AppleAuthDto,
   AuthResponse,
   ConfirmSignupDto,
   EmailChallengeResponse,
@@ -75,7 +77,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResponse> {
-    const { body, refreshToken } = await this.auth.register(dto, clientContext(req));
+    const { body, refreshToken } = await this.auth.register(dto, this.client(req, res));
     this.setCookie(res, refreshToken);
     return body;
   }
@@ -88,7 +90,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResponse | TwoFactorChallengeResponse | EmailChallengeResponse> {
-    const result = await this.auth.login(dto, clientContext(req));
+    const result = await this.auth.login(dto, this.client(req, res));
     if (result.kind === 'session') this.setCookie(res, result.refreshToken);
     return result.body;
   }
@@ -105,7 +107,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResponse | TwoFactorChallengeResponse | EmailChallengeResponse> {
-    const result = await this.auth.confirmEmail(dto, clientContext(req));
+    const result = await this.auth.confirmEmail(dto, this.client(req, res));
     if (result.kind === 'session') this.setCookie(res, result.refreshToken);
     return result.body;
   }
@@ -133,7 +135,39 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResponse | TwoFactorChallengeResponse | EmailChallengeResponse> {
     this.assertTrustedOrigin(req);
-    const result = await this.auth.loginWithGoogle(dto, clientContext(req));
+    const result = await this.auth.loginWithGoogle(dto, this.client(req, res));
+    if (result.kind === 'session') this.setCookie(res, result.refreshToken);
+    return result.body;
+  }
+
+  /**
+   * A nonce for Sign in with Apple's popup, also kept in a 10-minute httpOnly
+   * cookie. Apple copies it into the ID token; POST /auth/apple (and confirming a
+   * change on an account made with Apple, under /me) checks the two match and
+   * spends it, so a token can't be replayed from another browser.
+   */
+  @Get('apple/nonce')
+  @Throttle(LIMITS.apple)
+  appleNonce(@Res({ passthrough: true }) res: Response): { nonce: string } {
+    return { nonce: issueAppleNonce(res, this.cookieSecure) };
+  }
+
+  /**
+   * Sign in or sign up with Apple: `idToken` from the Sign in with Apple JS
+   * popup, and `name` the first time (Apple only gives it then). Same answers as
+   * `google`; 503 when Apple sign-in is not configured.
+   */
+  @Post('apple')
+  @HttpCode(HttpStatus.OK)
+  @Throttle(LIMITS.apple)
+  async apple(
+    @Body() dto: AppleAuthDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AuthResponse | TwoFactorChallengeResponse | EmailChallengeResponse> {
+    this.assertTrustedOrigin(req);
+    const nonce = takeAppleNonce(req, res, this.cookieSecure);
+    const result = await this.auth.loginWithApple(dto, this.client(req, res), nonce);
     if (result.kind === 'session') this.setCookie(res, result.refreshToken);
     return result.body;
   }
@@ -146,7 +180,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResponse> {
-    const { body, refreshToken } = await this.auth.verifyTwoFactor(dto, clientContext(req));
+    const { body, refreshToken } = await this.auth.verifyTwoFactor(dto, this.client(req, res));
     this.setCookie(res, refreshToken);
     return body;
   }
@@ -187,6 +221,11 @@ export class AuthController {
   @Throttle(LIMITS.passwordReset)
   resetPassword(@Body() dto: ResetPasswordDto): Promise<void> {
     return this.auth.resetPassword(dto);
+  }
+
+  /** The request's client context, with this browser's device cookie (set now if it has none). */
+  private client(req: Request, res: Response): ClientContext {
+    return { ...clientContext(req), deviceToken: deviceToken(req, res, this.cookieSecure) };
   }
 
   private setCookie(res: Response, refreshToken: string) {

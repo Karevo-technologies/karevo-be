@@ -1,10 +1,14 @@
-import { Body, Controller, Get, Header, HttpCode, HttpStatus, Patch, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, HttpStatus, Patch, Post, Put, Req, Res } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { Request, Response } from 'express';
 import { CurrentUser } from '../../common/auth/decorators';
 import { RequestUser } from '../../common/auth/request-user';
 import { UserView } from '../../common/presenters/user.presenter';
 import { LIMITS } from '../../common/throttle/limits';
+import { Env } from '../../config/env';
+import { takeAppleNonce } from '../auth/browser-cookies';
 import { AccountService } from './account.service';
 import {
   ChangePasswordDto,
@@ -23,7 +27,19 @@ import {
 @ApiBearerAuth()
 @Controller('me')
 export class AccountController {
-  constructor(private readonly account: AccountService) {}
+  private readonly cookieSecure: boolean;
+
+  constructor(
+    private readonly account: AccountService,
+    config: ConfigService<Env, true>,
+  ) {
+    this.cookieSecure = config.get('COOKIE_SECURE', { infer: true });
+  }
+
+  /** The Apple nonce cookie, spent only when a change comes with an Apple ID token. */
+  private appleNonce(dto: { appleIdToken?: string }, req: Request, res: Response): string | undefined {
+    return dto.appleIdToken ? takeAppleNonce(req, res, this.cookieSecure) : undefined;
+  }
 
   @Get()
   getMe(@CurrentUser() me: RequestUser): Promise<UserView> {
@@ -38,15 +54,25 @@ export class AccountController {
   @Put('password')
   @HttpCode(HttpStatus.NO_CONTENT)
   @Throttle(LIMITS.accountSecurity)
-  changePassword(@CurrentUser() me: RequestUser, @Body() dto: ChangePasswordDto): Promise<void> {
-    return this.account.changePassword(me, dto);
+  changePassword(
+    @CurrentUser() me: RequestUser,
+    @Body() dto: ChangePasswordDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
+    return this.account.changePassword(me, dto, this.appleNonce(dto, req, res));
   }
 
   @Put('pin')
   @HttpCode(HttpStatus.NO_CONTENT)
   @Throttle(LIMITS.pin)
-  setPin(@CurrentUser() me: RequestUser, @Body() dto: SetPinDto): Promise<void> {
-    return this.account.setPin(me, dto);
+  setPin(
+    @CurrentUser() me: RequestUser,
+    @Body() dto: SetPinDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
+    return this.account.setPin(me, dto, this.appleNonce(dto, req, res));
   }
 
   @Post('pin/verify')
@@ -72,8 +98,13 @@ export class AccountController {
   @Post('deactivate')
   @HttpCode(HttpStatus.NO_CONTENT)
   @Throttle(LIMITS.accountSecurity)
-  deactivate(@CurrentUser() me: RequestUser, @Body() dto: DeactivateDto): Promise<void> {
-    return this.account.deactivate(me, dto);
+  deactivate(
+    @CurrentUser() me: RequestUser,
+    @Body() dto: DeactivateDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
+    return this.account.deactivate(me, dto, this.appleNonce(dto, req, res));
   }
 
   @Post('export')

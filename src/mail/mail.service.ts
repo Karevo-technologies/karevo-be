@@ -6,6 +6,13 @@ import { Env } from '../config/env';
 import * as mails from './templates';
 import { OrgReviewOutcome, OutgoingMail, PasswordChange } from './templates';
 
+/** "on 23 Dec 2026 at 10:45 (Nigeria time)": Karevo's people are in Nigeria (WAT, no daylight saving). */
+function nigeriaTime(at: Date): string {
+  const day = at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Lagos' });
+  const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Lagos' });
+  return `on ${day} at ${time} (Nigeria time)`;
+}
+
 export interface SendOrgInviteOptions {
   to: string;
   name: string;
@@ -92,6 +99,16 @@ export class MailService implements OnModuleInit {
 
   sendOrgInvite(opts: SendOrgInviteOptions) {
     return this.send(mails.orgInvite(opts.to, opts.name, opts.orgName, opts.inviteUrl));
+  }
+
+  /** An organisation asked to see a patient's records: links to Consents. */
+  sendRecordRequest(to: string, name: string, orgName: string) {
+    return this.send(mails.recordRequest(to, name, orgName, this.link('/dashboard/consents')));
+  }
+
+  /** A sign-in from a browser the account hadn't used: links to the devices list. */
+  sendNewSignIn(to: string, name: string, device: string, at: Date) {
+    return this.send(mails.newSignIn(to, name, device, nigeriaTime(at), this.link('/dashboard/settings?devices=1')));
   }
 
   /** Tells a requester Karevo support replied, with a link to the app's support page (never the reply itself). */

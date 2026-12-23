@@ -9,7 +9,9 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { FeatureFlagsService } from '../support/feature-flags.service';
 import { LegalService } from '../support/legal.service';
 import { SecurityLogService } from '../../security/security-log.service';
-import { ClientContext, describeDevice } from './device';
+import { AlertsService } from '../alerts/alerts.service';
+import { AppleIdentity, AppleIdentityService, appleDisplayName } from './apple-identity';
+import { ClientContext, deviceOf } from './device';
 import { User } from '@prisma/client';
 import {
   AuthResponse,
@@ -17,6 +19,7 @@ import {
   EmailChallengeResponse,
   EmailCodeDto,
   ForgotPasswordDto,
+  AppleAuthDto,
   GoogleAuthDto,
   LoginDto,
   RegisterDto,
@@ -63,6 +66,8 @@ export class AuthService {
     private readonly security: SecurityLogService,
     private readonly flags: FeatureFlagsService,
     private readonly legal: LegalService,
+    private readonly apple: AppleIdentityService,
+    private readonly alerts: AlertsService,
   ) {}
 
   /**
@@ -153,7 +158,7 @@ export class AuthService {
     const passwordOk = await this.crypto.verifySecret(user.passwordHash, dto.password);
     if (!passwordOk || user.deactivatedAt) {
       await this.activity.record(user.id, 'auth', 'Failed sign-in attempt', {
-        device: describeDevice(client.userAgent).deviceName,
+        device: deviceOf(client).deviceName,
       });
       throw AppException.invalidCredentials();
     }
@@ -205,14 +210,49 @@ export class AuthService {
       return this.signIn(user, client, 'Signed in with Google');
     }
 
-    const sameEmail = await this.prisma.user.findUnique({ where: { email: google.email }, select: { id: true } });
+    const sameEmail = await this.prisma.user.findUnique({
+      where: { email: google.email },
+      select: { id: true, hasPassword: true, appleSub: true },
+    });
     if (sameEmail) {
       await this.security.record({ realm: 'patient', event: 'sign_in_failed', outcome: 'failure', actorId: sameEmail.id, email: google.email, reason: 'google_email_has_password_account' });
       throw AppException.conflict(
-        'An account with this email already exists. Sign in with your email and password, or reset your password.',
+        !sameEmail.hasPassword && sameEmail.appleSub
+          ? 'An account with this email already exists. Continue with Apple instead.'
+          : 'An account with this email already exists. Sign in with your email and password, or reset your password.',
       );
     }
     return this.createGoogleAccount(google, client);
+  }
+
+  /**
+   * Sign in or sign up with Apple (D-45): `idToken` from Sign in with Apple JS,
+   * checked against the nonce this browser was given. Same rules as Google: an
+   * Apple ID signs in to the account it made, and an email that already has an
+   * account is refused (409), never linked.
+   */
+  async loginWithApple(dto: AppleAuthDto, client: ClientContext, nonce: string | undefined): Promise<LoginResult> {
+    const apple = await this.apple.identityFromToken(dto.idToken, nonce);
+
+    const user = await this.prisma.user.findUnique({ where: { appleSub: apple.sub } });
+    if (user) {
+      if (user.deactivatedAt) {
+        await this.security.record({ realm: 'patient', event: 'sign_in_failed', outcome: 'failure', actorId: user.id, reason: 'deactivated' });
+        throw AppException.invalidCredentials();
+      }
+      return this.signIn(user, client, 'Signed in with Apple');
+    }
+
+    const sameEmail = await this.prisma.user.findUnique({ where: { email: apple.email }, select: { id: true, hasPassword: true } });
+    if (sameEmail) {
+      await this.security.record({ realm: 'patient', event: 'sign_in_failed', outcome: 'failure', actorId: sameEmail.id, email: apple.email, reason: 'apple_email_has_account' });
+      throw AppException.conflict(
+        sameEmail.hasPassword
+          ? 'An account with this email already exists. Sign in with your email and password, or reset your password.'
+          : 'An account with this email already exists. Continue with Google instead.',
+      );
+    }
+    return this.createAppleAccount(apple, appleDisplayName(dto.name, apple), client);
   }
 
   /** Password checked (or Google verified): 2FA challenge if it is on, else a new session. */
@@ -225,8 +265,9 @@ export class AuthService {
       return { kind: 'challenge', body: { twoFactorRequired: true, challengeToken } };
     }
 
-    const { session, refreshToken } = await this.sessions.create(user.id, client);
+    const { session, refreshToken, newDevice } = await this.sessions.create(user.id, client);
     await this.activity.record(user.id, 'auth', event, this.where(session));
+    if (newDevice) this.alerts.newSignIn(user.id, session.deviceName);
     const tokens = await this.sessions.issueAccessToken(user.id, session.id);
     return { kind: 'session', body: { ...tokens, user: toUserView(user) }, refreshToken };
   }
@@ -293,6 +334,39 @@ export class AuthService {
     return { kind: 'session', body: { ...tokens, user: toUserView(user) }, refreshToken };
   }
 
+  private async createAppleAccount(apple: AppleIdentity, name: string, client: ClientContext): Promise<LoginResult> {
+    // Apple sign-in for existing accounts keeps working; only new accounts pause.
+    await this.flags.assertOn('patient_signup');
+    // Like Google: no password yet, so the hash of a random secret nobody knows.
+    const [passwordHash, karevoId] = await Promise.all([
+      this.crypto.hashSecret(this.crypto.randomToken()),
+      this.uniqueKarevoId(),
+    ]);
+
+    const { user, session, refreshToken } = await this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          karevoId,
+          name,
+          email: apple.email,
+          // Apple checked it: identityFromToken requires email_verified.
+          emailVerifiedAt: new Date(),
+          appleSub: apple.sub,
+          passwordHash,
+          hasPassword: false,
+          ninStatus: 'not_provided',
+          preferences: { create: {} },
+        },
+      });
+      const { session, refreshToken } = await this.sessions.create(user.id, client, tx);
+      await this.activity.record(user.id, 'create', 'Account created with Apple', this.where(session), tx);
+      return { user, session, refreshToken };
+    });
+
+    const tokens = await this.sessions.issueAccessToken(user.id, session.id);
+    return { kind: 'session', body: { ...tokens, user: toUserView(user) }, refreshToken };
+  }
+
   /**
    * Second login step when 2FA is on: verify `challengeToken` (typ "2fa",
    * 5 min) and the TOTP `code` against the decrypted `twoFactorSecretEnc`,
@@ -323,13 +397,14 @@ export class AuthService {
     const codeOk = await consumeTotpCode(this.prisma, user, secret, dto.code);
     if (!codeOk) {
       await this.activity.record(user.id, 'auth', 'Failed 2FA sign-in attempt', {
-        device: describeDevice(client.userAgent).deviceName,
+        device: deviceOf(client).deviceName,
       });
       throw AppException.invalidCredentials();
     }
 
-    const { session, refreshToken } = await this.sessions.create(user.id, client);
+    const { session, refreshToken, newDevice } = await this.sessions.create(user.id, client);
     await this.activity.record(user.id, 'auth', 'Signed in', this.where(session));
+    if (newDevice) this.alerts.newSignIn(user.id, session.deviceName);
     const tokens = await this.sessions.issueAccessToken(user.id, session.id);
     return { body: { ...tokens, user: toUserView(user) }, refreshToken };
   }

@@ -11,6 +11,7 @@ import { generateTotpSecret } from '../../crypto/totp';
 import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SecurityLogService } from '../../security/security-log.service';
+import { AppleIdentityService } from '../auth/apple-identity';
 import { GoogleIdentityService } from '../auth/google-identity';
 import { PasswordPolicyService } from '../auth/password-policy';
 import { consumeTotpCode } from '../auth/two-factor';
@@ -37,6 +38,7 @@ export class AccountService {
     private readonly google: GoogleIdentityService,
     private readonly mail: MailService,
     private readonly security: SecurityLogService,
+    private readonly apple: AppleIdentityService,
   ) {}
 
   async getMe(me: RequestUser): Promise<UserView> {
@@ -57,11 +59,11 @@ export class AccountService {
     return toUserView(user);
   }
 
-  async changePassword(me: RequestUser, dto: ChangePasswordDto): Promise<void> {
+  async changePassword(me: RequestUser, dto: ChangePasswordDto, appleNonce?: string): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { id: me.id } });
     if (!user) throw AppException.notFound('User');
 
-    await this.confirmIdentity(user, { password: dto.currentPassword, googleCode: dto.googleCode }, {
+    await this.confirmIdentity(user, { password: dto.currentPassword, googleCode: dto.googleCode, appleIdToken: dto.appleIdToken, appleNonce }, {
       field: 'currentPassword',
       missing: 'Enter your current password',
       wrong: 'Incorrect current password',
@@ -90,7 +92,7 @@ export class AccountService {
     );
   }
 
-  async setPin(me: RequestUser, dto: SetPinDto): Promise<void> {
+  async setPin(me: RequestUser, dto: SetPinDto, appleNonce?: string): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { id: me.id } });
     if (!user) throw AppException.notFound('User');
 
@@ -103,7 +105,7 @@ export class AccountService {
         throw AppException.validation({ currentPin: 'Incorrect current PIN' });
       }
     } else {
-      await this.confirmIdentity(user, { password: dto.password, googleCode: dto.googleCode }, {
+      await this.confirmIdentity(user, { password: dto.password, googleCode: dto.googleCode, appleIdToken: dto.appleIdToken, appleNonce }, {
         field: 'password',
         missing: 'Password is required to set initial PIN',
         wrong: 'Incorrect password',
@@ -241,11 +243,11 @@ export class AccountService {
     return { enabled: true };
   }
 
-  async deactivate(me: RequestUser, dto: DeactivateDto): Promise<void> {
+  async deactivate(me: RequestUser, dto: DeactivateDto, appleNonce?: string): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { id: me.id } });
     if (!user) throw AppException.notFound('User');
 
-    await this.confirmIdentity(user, { password: dto.password, googleCode: dto.googleCode }, {
+    await this.confirmIdentity(user, { password: dto.password, googleCode: dto.googleCode, appleIdToken: dto.appleIdToken, appleNonce }, {
       field: 'password',
       missing: 'Enter your password to confirm',
       wrong: 'Incorrect password',
@@ -271,10 +273,14 @@ export class AccountService {
    */
   private async confirmIdentity(
     user: User,
-    proof: { password?: string; googleCode?: string },
+    proof: { password?: string; googleCode?: string; appleIdToken?: string; appleNonce?: string },
     messages: { field: string; missing: string; wrong: string },
   ): Promise<void> {
-    if (!user.hasPassword) return this.confirmWithGoogle(user, proof.googleCode);
+    if (!user.hasPassword) {
+      return user.appleSub
+        ? this.confirmWithApple(user, proof.appleIdToken, proof.appleNonce)
+        : this.confirmWithGoogle(user, proof.googleCode);
+    }
     if (!proof.password) throw AppException.validation({ [messages.field]: messages.missing });
     if (await this.crypto.verifySecret(user.passwordHash, proof.password)) return;
     await this.security.record({ realm: 'patient', event: 'reauth_failed', outcome: 'failure', actorId: user.id, reason: messages.field });
@@ -297,6 +303,25 @@ export class AccountService {
     }
     if (sub !== user.googleSub) {
       throw AppException.validation({ googleCode: "That isn't the Google account you use for Karevo." });
+    }
+  }
+
+  private async confirmWithApple(user: User, idToken: string | undefined, nonce: string | undefined): Promise<void> {
+    if (!idToken || !user.appleSub) {
+      throw AppException.validation({ appleIdToken: 'Confirm with Apple to continue.' });
+    }
+    let sub: string;
+    try {
+      ({ sub } = await this.apple.identityFromToken(idToken, nonce));
+    } catch (err) {
+      // Like Google: a bad or spent token is for the user to retry, not a lost session.
+      if (err instanceof AppException && err.getStatus() === HttpStatus.UNAUTHORIZED) {
+        throw AppException.validation({ appleIdToken: "Apple couldn't confirm it's you. Please try again." });
+      }
+      throw err;
+    }
+    if (sub !== user.appleSub) {
+      throw AppException.validation({ appleIdToken: "That isn't the Apple ID you use for Karevo." });
     }
   }
 

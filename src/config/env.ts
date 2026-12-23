@@ -54,6 +54,21 @@ export const envSchema = z.object({
    */
   GOOGLE_CLIENT_ID: optionalText,
   GOOGLE_CLIENT_SECRET: optionalText,
+  /**
+   * Sign in with Apple: the Services ID from Apple's developer site (Identifiers > Services IDs), e.g. "id.karevo.web".
+   * Leave empty to switch it off; POST /auth/apple then answers 503.
+   */
+  APPLE_CLIENT_ID: optionalText,
+  /**
+   * Push alerts (Web Push, D-45). Make the key pair once with `npx web-push generate-vapid-keys` and keep the
+   * private key secret. Leave both empty to switch push off. VAPID_SUBJECT is a contact the browsers' push
+   * services can use (mailto: or https:); it defaults to USER_DASHBOARD_URL.
+   */
+  VAPID_PUBLIC_KEY: optionalText,
+  VAPID_PRIVATE_KEY: optionalText,
+  VAPID_SUBJECT: optionalText.refine((v) => v === undefined || /^(mailto:|https:\/\/)/.test(v), {
+    message: 'VAPID_SUBJECT must start with mailto: or https://',
+  }),
   /** stub: auto-verify (development only). manual: Karevo admins verify NINs. */
   NIN_PROVIDER: z.enum(['stub', 'manual']).default('stub'),
   /** Query the Have I Been Pwned range API for new passwords (D-11). */
@@ -92,6 +107,9 @@ export function validateEnv(raw: Record<string, unknown>): Env {
   }
   if (production && !env.ADMIN_DASHBOARD_URL.startsWith('https://')) {
     throw new Error('ADMIN_DASHBOARD_URL must be the https:// address of the super admin dashboard in production: admin invite emails link to it.');
+  }
+  if (!env.VAPID_PUBLIC_KEY !== !env.VAPID_PRIVATE_KEY) {
+    throw new Error('Set both VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY for push alerts, or neither.');
   }
   return env;
 }

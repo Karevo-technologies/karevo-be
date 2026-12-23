@@ -18,6 +18,11 @@ export interface UserView {
    * changes then take `googleCode` (a fresh Google sign-in) instead of a password.
    */
   hasPassword: boolean;
+  /**
+   * The provider the account was made with, or null for an email account. With
+   * no password, sensitive changes are confirmed with it: `googleCode` or `appleIdToken`.
+   */
+  provider: 'google' | 'apple' | null;
   createdAt: string;
 }
 
@@ -32,6 +37,7 @@ export function toUserView(u: User): UserView {
     avatar: u.avatar,
     twoFactorEnabled: u.twoFactorEnabled,
     hasPassword: u.hasPassword,
+    provider: u.appleSub ? 'apple' : u.googleSub ? 'google' : null,
     createdAt: u.createdAt.toISOString(),
   };
 }

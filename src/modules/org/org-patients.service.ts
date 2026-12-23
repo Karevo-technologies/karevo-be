@@ -26,6 +26,7 @@ import {
 } from './dto/org.dto';
 import { ORG_SESSION, RequestOrgMember } from './org-context';
 import { cleanFileName, detectDocumentType, MAX_DOCUMENT_BYTES } from './org-documents';
+import { AlertsService } from '../alerts/alerts.service';
 import { resolveTemplate } from './org-templates.service';
 import type { DocumentFile } from './org-verification.service';
 
@@ -66,6 +67,7 @@ export class OrgPatientsService {
     private readonly prisma: PrismaService,
     private readonly crypto: CryptoService,
     private readonly activity: ActivityService,
+    private readonly alerts: AlertsService,
   ) {}
 
   async lookup(me: RequestOrgMember, rawKarevoId: string): Promise<PatientLookupView> {
@@ -109,7 +111,11 @@ export class OrgPatientsService {
           requestedDays: dto.requestedDays,
           requestedByMemberId: me.id,
         },
-        include: { user: { select: PATIENT_SELECT }, requestedBy: { select: { id: true, name: true } } },
+        include: {
+          user: { select: PATIENT_SELECT },
+          requestedBy: { select: { id: true, name: true } },
+          org: { select: { name: true } },
+        },
       });
       await this.activity.recordOrg(
         me.orgId,
@@ -121,6 +127,8 @@ export class OrgPatientsService {
       );
       return created;
     });
+    // Email and push, in the background (D-45): the patient may be standing at the front desk.
+    this.alerts.recordRequest(patient.id, consent.org.name, consent.id);
     return this.toConsentView(consent);
   }
 

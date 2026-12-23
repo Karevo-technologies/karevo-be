@@ -20,7 +20,8 @@ export function configureApp(app: NestExpressApplication) {
     origin: config.get('CORS_ORIGINS', { infer: true }),
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-    allowedHeaders: ['Authorization', 'Content-Type'],
+    // X-Karevo-App: the patient app says it's running installed, so sign-ins read 'Karevo app on Android'.
+    allowedHeaders: ['Authorization', 'Content-Type', 'X-Karevo-App'],
     exposedHeaders: ['Retry-After'],
   });
   app.setGlobalPrefix('api/v1');
