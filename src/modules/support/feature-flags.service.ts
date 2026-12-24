@@ -30,6 +30,13 @@ export const FEATURE_FLAGS = {
     paused: "New support requests are paused for a short while. Please try again later, or reply on a request you've already opened.",
     default: true,
   },
+  health_news: {
+    label: 'Health news in the Feed',
+    description:
+      "Patients see the latest stories from NAFDAC, Nigeria Health Watch, Premium Times, Punch Healthwise, WHO Africa and UN News in their Feed. Karevo's own posts always show.",
+    paused: 'Health news is switched off for now.',
+    default: true,
+  },
 } as const;
 
 export type FeatureFlagKey = keyof typeof FEATURE_FLAGS;
