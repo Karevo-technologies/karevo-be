@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UseRealm } from '../../common/auth/realm';
 import {
@@ -17,12 +17,14 @@ import {
   TicketReplyDto,
 } from '../support/dto/support.dto';
 import { AdminRoles, CurrentAdmin, RequestAdmin } from './admin-context';
+import { AdminFeedPostView, CreateFeedPostDto, UpdateFeedPostDto } from '../feed/dto/feed.dto';
 import { AdminSupportService } from './admin-support.service';
 
 /**
  * The Support page (karevo-admin /support). Super admins and Ops / Support
  * answer requests and can see everything; only super admins send
- * announcements, publish terms and flip switches, since those reach everyone.
+ * announcements, write Feed posts, publish terms and flip switches, since
+ * those reach everyone.
  */
 @ApiTags('Admin · Support & Config')
 @ApiBearerAuth()
@@ -73,6 +75,48 @@ export class AdminSupportController {
   @AdminRoles('super_admin')
   endBroadcast(@CurrentAdmin() me: RequestAdmin, @Param('id', ParseUUIDPipe) id: string): Promise<AdminBroadcastView[]> {
     return this.support.endBroadcast(me, id);
+  }
+
+  @Get('feed-posts')
+  @AdminRoles('super_admin', 'ops_support')
+  listFeedPosts(): Promise<AdminFeedPostView[]> {
+    return this.support.listFeedPosts();
+  }
+
+  @Post('feed-posts')
+  @AdminRoles('super_admin')
+  createFeedPost(@CurrentAdmin() me: RequestAdmin, @Body() dto: CreateFeedPostDto): Promise<AdminFeedPostView[]> {
+    return this.support.createFeedPost(me, dto);
+  }
+
+  @Put('feed-posts/:id')
+  @AdminRoles('super_admin')
+  updateFeedPost(
+    @CurrentAdmin() me: RequestAdmin,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateFeedPostDto,
+  ): Promise<AdminFeedPostView[]> {
+    return this.support.updateFeedPost(me, id, dto);
+  }
+
+  @Post('feed-posts/:id/publish')
+  @HttpCode(HttpStatus.OK)
+  @AdminRoles('super_admin')
+  publishFeedPost(@CurrentAdmin() me: RequestAdmin, @Param('id', ParseUUIDPipe) id: string): Promise<AdminFeedPostView[]> {
+    return this.support.setFeedPostPublished(me, id, true);
+  }
+
+  @Post('feed-posts/:id/unpublish')
+  @HttpCode(HttpStatus.OK)
+  @AdminRoles('super_admin')
+  unpublishFeedPost(@CurrentAdmin() me: RequestAdmin, @Param('id', ParseUUIDPipe) id: string): Promise<AdminFeedPostView[]> {
+    return this.support.setFeedPostPublished(me, id, false);
+  }
+
+  @Delete('feed-posts/:id')
+  @AdminRoles('super_admin')
+  deleteFeedPost(@CurrentAdmin() me: RequestAdmin, @Param('id', ParseUUIDPipe) id: string): Promise<AdminFeedPostView[]> {
+    return this.support.deleteFeedPost(me, id);
   }
 
   @Get('legal')

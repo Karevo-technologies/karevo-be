@@ -33,6 +33,13 @@ describe('AdminSupportService', () => {
       legalVersion: { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn(async () => ({ id: 'v-1' })), findMany: jest.fn().mockResolvedValue([]) },
       user: { count: jest.fn().mockResolvedValue(0) },
       orgMember: { count: jest.fn().mockResolvedValue(0) },
+      feedPost: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'post-1', title: 'Flu season', publishedAt: at }),
+        create: jest.fn(async () => ({ id: 'post-1' })),
+        update: jest.fn(),
+        delete: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       $transaction: jest.fn(),
     } as never;
     db.$transaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(db));
@@ -85,5 +92,37 @@ describe('AdminSupportService', () => {
     await service.setFlag(me, 'patient_signup', false);
     expect(flags.set).toHaveBeenCalledWith('patient_signup', false, 'admin-1', db);
     expect(audit.log).toHaveBeenCalledWith('admin-1', expect.objectContaining({ action: 'flag.off', targetId: 'patient_signup' }), db);
+  });
+
+  it('saves a Feed post as a draft or publishes it straight away, and logs it', async () => {
+    await service.createFeedPost(me, { title: 'Flu season', body: 'Get your jab this week.', linkUrl: null, publish: false });
+    expect(db.feedPost.create.mock.calls[0][0].data).toEqual({
+      title: 'Flu season',
+      body: 'Get your jab this week.',
+      linkUrl: null,
+      createdById: 'admin-1',
+      publishedAt: null,
+    });
+    await service.createFeedPost(me, { title: 'Flu season', body: 'Get your jab this week.', publish: true });
+    expect(db.feedPost.create.mock.calls[1][0].data.publishedAt).toBeInstanceOf(Date);
+    expect(audit.log).toHaveBeenCalledWith('admin-1', expect.objectContaining({ action: 'feed_post.create', targetId: 'post-1' }), db);
+  });
+
+  it('publishing a published post changes nothing; unpublishing takes it out of the app', async () => {
+    await service.setFeedPostPublished(me, 'post-1', true);
+    expect(db.feedPost.update).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+    await service.setFeedPostPublished(me, 'post-1', false);
+    expect(db.feedPost.update).toHaveBeenCalledWith({ where: { id: 'post-1' }, data: { publishedAt: null } });
+    expect(audit.log).toHaveBeenCalledWith('admin-1', expect.objectContaining({ action: 'feed_post.unpublish' }), db);
+  });
+
+  it('deleting keeps the title in the audit log, and a missing post is not found', async () => {
+    await service.deleteFeedPost(me, 'post-1');
+    expect(db.feedPost.delete).toHaveBeenCalledWith({ where: { id: 'post-1' } });
+    expect(audit.log.mock.calls[0][1]).toMatchObject({ action: 'feed_post.delete', metadata: { title: 'Flu season' } });
+    db.feedPost.findUnique.mockResolvedValueOnce(null);
+    await expect(service.deleteFeedPost(me, 'gone')).rejects.toThrow();
+    expect(db.feedPost.delete).toHaveBeenCalledTimes(1);
   });
 });

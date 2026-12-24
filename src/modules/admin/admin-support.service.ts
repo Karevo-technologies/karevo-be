@@ -19,6 +19,7 @@ import {
   PublishLegalDto,
   TicketReplyDto,
 } from '../support/dto/support.dto';
+import { AdminFeedPostView, CreateFeedPostDto, UpdateFeedPostDto } from '../feed/dto/feed.dto';
 import { FEATURE_FLAGS, FeatureFlagKey, FeatureFlagsService } from '../support/feature-flags.service';
 import { RequestAdmin } from './admin-context';
 import { AdminAuditService } from './admin-audit.service';
@@ -192,6 +193,85 @@ export class AdminSupportService {
       });
     }
     return this.listBroadcasts();
+  }
+
+  // ---------- Feed posts ----------
+
+  async listFeedPosts(): Promise<AdminFeedPostView[]> {
+    const rows = await this.prisma.feedPost.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      include: { createdBy: { select: { name: true } } },
+    });
+    return rows.map((p) => ({
+      id: p.id,
+      title: p.title,
+      body: p.body,
+      linkUrl: p.linkUrl,
+      createdAt: p.createdAt.toISOString(),
+      updatedAt: p.updatedAt.toISOString(),
+      publishedAt: p.publishedAt?.toISOString() ?? null,
+      createdByName: p.createdBy.name,
+    }));
+  }
+
+  async createFeedPost(me: RequestAdmin, dto: CreateFeedPostDto): Promise<AdminFeedPostView[]> {
+    await this.prisma.$transaction(async (tx) => {
+      const p = await tx.feedPost.create({
+        data: { title: dto.title, body: dto.body, linkUrl: dto.linkUrl ?? null, createdById: me.id, publishedAt: dto.publish ? new Date() : null },
+      });
+      await this.audit.log(
+        me.id,
+        { action: 'feed_post.create', targetType: 'feed_post', targetId: p.id, reasonCode: CONFIG_REASON, metadata: { published: dto.publish } },
+        tx,
+      );
+    });
+    return this.listFeedPosts();
+  }
+
+  async updateFeedPost(me: RequestAdmin, id: string, dto: UpdateFeedPostDto): Promise<AdminFeedPostView[]> {
+    await this.findFeedPost(id);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.feedPost.update({ where: { id }, data: { title: dto.title, body: dto.body, linkUrl: dto.linkUrl ?? null } });
+      await this.audit.log(me.id, { action: 'feed_post.update', targetType: 'feed_post', targetId: id, reasonCode: CONFIG_REASON }, tx);
+    });
+    return this.listFeedPosts();
+  }
+
+  /** Publishing puts the post at the top of the Feed; unpublishing takes it out of the app but keeps it here. */
+  async setFeedPostPublished(me: RequestAdmin, id: string, published: boolean): Promise<AdminFeedPostView[]> {
+    const post = await this.findFeedPost(id);
+    if (Boolean(post.publishedAt) !== published) {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.feedPost.update({ where: { id }, data: { publishedAt: published ? new Date() : null } });
+        await this.audit.log(
+          me.id,
+          { action: published ? 'feed_post.publish' : 'feed_post.unpublish', targetType: 'feed_post', targetId: id, reasonCode: CONFIG_REASON },
+          tx,
+        );
+      });
+    }
+    return this.listFeedPosts();
+  }
+
+  async deleteFeedPost(me: RequestAdmin, id: string): Promise<AdminFeedPostView[]> {
+    const post = await this.findFeedPost(id);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.feedPost.delete({ where: { id } });
+      // The title stays in the audit log, so it's clear later what was removed.
+      await this.audit.log(
+        me.id,
+        { action: 'feed_post.delete', targetType: 'feed_post', targetId: id, reasonCode: CONFIG_REASON, metadata: { title: post.title } },
+        tx,
+      );
+    });
+    return this.listFeedPosts();
+  }
+
+  private async findFeedPost(id: string) {
+    const post = await this.prisma.feedPost.findUnique({ where: { id } });
+    if (!post) throw AppException.notFound('Post');
+    return post;
   }
 
   // ---------- terms and privacy versions ----------

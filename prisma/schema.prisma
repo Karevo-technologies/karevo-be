@@ -446,6 +446,7 @@ model AdminUser {
   broadcasts    Broadcast[]
   legalVersions LegalVersion[]
   flagChanges   FeatureFlag[]
+  feedPosts     FeedPost[]
 }
 
 model AdminInvite {
@@ -831,6 +832,23 @@ model Broadcast {
   endedAt     DateTime?
 
   @@index([expiresAt])
+}
+
+/// A post from the Karevo team in the patient app's Feed, written on the super admin Support page.
+model FeedPost {
+  id          String    @id @default(uuid()) @db.Uuid
+  title       String
+  body        String
+  /// Optional "Learn more" link (https).
+  linkUrl     String?
+  createdById String    @db.Uuid
+  createdBy   AdminUser @relation(fields: [createdById], references: [id])
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  /// Null while it's a draft.
+  publishedAt DateTime?
+
+  @@index([publishedAt])
 }
 
 enum LegalDocument {
