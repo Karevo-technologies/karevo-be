@@ -8,6 +8,7 @@ import { toUserView, UserView } from '../../common/presenters/user.presenter';
 import { isTrivialPin } from '../../common/validation/rules';
 import { CryptoService } from '../../crypto/crypto.service';
 import { generateTotpSecret } from '../../crypto/totp';
+import { DataExportQueue } from '../../jobs/data-export.queue';
 import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SecurityLogService } from '../../security/security-log.service';
@@ -39,6 +40,7 @@ export class AccountService {
     private readonly mail: MailService,
     private readonly security: SecurityLogService,
     private readonly apple: AppleIdentityService,
+    private readonly exportQueue: DataExportQueue,
   ) {}
 
   async getMe(me: RequestUser): Promise<UserView> {
@@ -326,7 +328,7 @@ export class AccountService {
   }
 
   async requestExport(me: RequestUser): Promise<{ jobId: string }> {
-    return this.prisma.$transaction(async (tx) => {
+    const queued = await this.prisma.$transaction(async (tx) => {
       // Lock the user row so two concurrent requests cannot both queue a job.
       await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${me.id}::uuid FOR UPDATE`;
 
@@ -342,6 +344,9 @@ export class AccountService {
       });
       return { jobId: job.id };
     });
+    // The export job checks the database only when told there may be work.
+    this.exportQueue.notify();
+    return queued;
   }
 
   async getSummary(me: RequestUser): Promise<SummaryResponse> {

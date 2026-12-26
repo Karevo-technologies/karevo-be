@@ -320,6 +320,8 @@ Some reads are logged as well: looking up a patient (`user.view`) and failed sig
 
 `npm start` runs `node dist/main`. Running `nest start` in production recompiles TypeScript and ran out of memory on Render. `render.yaml` builds once, runs `prisma migrate deploy` at start, and uses a paid instance, because the free plan sleeps and that stops the scheduled jobs.
 
+Render's own health check uses `GET /api/v1/health/live` instead, which doesn't touch the database (D-47).
+
 ### D-36 · Organisations sign up by themselves and upload documents before approval · Decided 2026-12-20
 
 Until now only a Karevo admin could create an organisation. Anyone can now register one at `/org/auth/register`, and nothing about patients opens until Karevo has checked it.
@@ -453,3 +455,14 @@ Patients asked for a place to see Karevo's news and health news from Nigeria and
 - **The API reads the feeds**, not the browser: patients' devices never contact the news sites until someone opens a story, and the stories are plain text (no third-party images or HTML). Stories are kept in memory and refreshed in the background every 30 minutes; a source that fails keeps its last stories. Each feed is cut off at 2 MB and 15 seconds (some Nigerian sites take over 10 seconds to answer), and each source joins the list as it arrives; only the first request after a restart waits, for 5 seconds at most. DOCTYPEs are removed before parsing, and only http(s) links are kept. Stories over 45 days old are dropped, and a story dated more than 10 minutes ahead waits until its time, so a feed with the wrong clock can't pin its stories to the top.
 - **Kill switch.** "Health news in the Feed" on the Support page's Feature switches hides all news at once; Karevo's posts still show.
 - The app shows each story's source and says Karevo doesn't write or check the news, and that health advice should come from a clinic.
+
+### D-47 · Keeping the API awake without keeping the database awake · Decided 2026-12-26
+
+A free Render instance sleeps after 15 minutes without traffic and takes about a minute to wake. A free uptime monitor that calls the API every 5 minutes keeps it awake. But Neon's free plan has 100 compute hours a month and pauses the database after 5 minutes without queries. A database that never pauses uses about 186 hours a month, so it would be suspended mid-month. Anything that queries the database more often than every 5 minutes, all day, has to go.
+
+- **`GET /api/v1/health/live`** answers `{ "status": "ok" }` without touching the database. Render's health check (every few seconds) and the uptime monitor use it. `GET /api/v1/health` still checks the database, for people and for spotting outages.
+- **Data exports** used to look for queued exports every minute. Now they look once after a restart, within a minute of someone asking for an export, on the next minute again after a full batch of 10 or a failed run, and once an hour as a safety net. An export queued on another instance waits at most an hour.
+- **Expired consents** are marked expired hourly instead of every 5 minutes. Organisations' access already ends at `expiresAt`, because every read checks it. The only visible change is that "Access for … expired" can reach the patient's activity up to an hour late.
+- **The automatic NIN check** still runs every minute, but does nothing while NIN checks are manual. Before switching to an automatic provider, it needs the same wake-up pattern as exports.
+- The first request after 5 quiet minutes waits a moment while Neon wakes. Prisma's longer transaction timeouts (`PrismaService`) already allow for that.
+- On the free plan Render can still restart the instance at any time, and one service running all month uses about 744 of the 750 free hours in a workspace. A paid instance (D-31) never sleeps. These changes are still needed there, to stay inside Neon's free plan.

@@ -66,7 +66,7 @@ npm run db:seed
 npm run start:dev
 ```
 
-The API is at `http://localhost:4000/api/v1`, and the health check is at `/api/v1/health`. Swagger is at `http://localhost:4000/api/docs`; it isn't served in production.
+The API is at `http://localhost:4000/api/v1`, and the health check is at `/api/v1/health` (with a database check) and `/api/v1/health/live` (without, for Render and uptime monitors). Swagger is at `http://localhost:4000/api/docs`; it isn't served in production.
 
 **Demo logins** (from the seed):
 

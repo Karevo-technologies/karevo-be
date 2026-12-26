@@ -10,7 +10,7 @@ services:
     buildCommand: npm ci --include=dev && npx prisma generate && npm run build
     # Compiled output only: `nest start` recompiles TypeScript and runs out of memory.
     startCommand: npx prisma migrate deploy && node dist/main
-    healthCheckPath: /api/v1/health
+    healthCheckPath: /api/v1/health/live # no database query: Render calls it every few seconds (D-47)
     envVars:
       - key: NODE_VERSION
         value: "22"

@@ -5,7 +5,10 @@ import { PrismaService } from '../prisma/prisma.service';
 const BATCH = 500;
 
 /**
- * Marks active consents `expired` once `expiresAt` passes (spec: "Expiry").
+ * Marks active consents `expired` once `expiresAt` passes (spec: "Expiry"), and
+ * records "Access for … expired" in the patient's activity. Access itself already
+ * ends on time, because every organisation read checks `expiresAt`, so this runs
+ * hourly with the email-code clean-up and the database can pause between runs (D-47).
  * Share tokens need no sweep: a token is dead when revokedAt, usedAt or a past
  * expiresAt is set, and every read checks that (docs/DECISIONS.md, D-07).
  */
@@ -15,7 +18,7 @@ export class ExpiryJob {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  @Cron(CronExpression.EVERY_5_MINUTES)
+  @Cron(CronExpression.EVERY_HOUR)
   async run() {
     try {
       let expired: number;

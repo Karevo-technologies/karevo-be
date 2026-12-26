@@ -64,6 +64,7 @@ describe('AccountService', () => {
       mail as unknown as MailService,
       security as never,
       apple as never,
+      { notify: jest.fn() } as never,
     );
   });
 
